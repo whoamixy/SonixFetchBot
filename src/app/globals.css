@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+/* ---------- Mini App theme (scoped) ---------- */
+.ma {
+  --bg: var(--tg-theme-bg-color, #0b0b14);
+  --fg: var(--tg-theme-text-color, #f4f4fb);
+  --hint: var(--tg-theme-hint-color, #8e8ea8);
+  --card: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  --card2: color-mix(in srgb, var(--fg) 12%, var(--bg));
+  --line: color-mix(in srgb, var(--fg) 10%, transparent);
+  --accent: #8b5cf6;
+  --accent2: #ec4899;
+  --ok: #22c55e;
+  --bad: #ef4444;
+  background: radial-gradient(1200px 500px at 50% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%), var(--bg);
+  color: var(--fg);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: var(--vh, 100dvh);
+  -webkit-tap-highlight-color: transparent;
+}
+.ma * { box-sizing: border-box; }
+.ma .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
+.ma .grad { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+.ma .grad-text { background: linear-gradient(135deg, #c4b5fd, #f9a8d4); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.ma .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border-radius: 14px; padding: .75rem 1rem; font-weight: 600; font-size: .95rem; transition: transform .12s ease, opacity .2s; }
+.ma .btn:active { transform: scale(.97); }
+.ma .btn:disabled { opacity: .45; }
+.ma .btn:focus-visible, .ma button:focus-visible, .ma input:focus-visible, .ma a:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+.ma .btn-primary { color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent2)); box-shadow: 0 8px 24px -10px var(--accent); }
+.ma .btn-ghost { background: var(--card2); color: var(--fg); }
+.ma .chip { border-radius: 999px; padding: .4rem .8rem; font-size: .8rem; border: 1px solid var(--line); background: var(--card); }
+.ma .chip[aria-pressed="true"] { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border-color: transparent; }
+.ma .skeleton { background: linear-gradient(90deg, var(--card) 25%, var(--card2) 50%, var(--card) 75%); background-size: 200% 100%; animation: ma-shimmer 1.3s infinite; border-radius: 12px; }
+@keyframes ma-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@keyframes ma-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ma-slide { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+@keyframes ma-pop { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+.ma .screen { animation: ma-slide .22s ease both; }
+.ma .fade-in { animation: ma-in .3s ease both; }
+.ma .pop { animation: ma-pop .18s ease both; }
+.ma input[type="range"] { accent-color: var(--accent2); }
+.ma ::-webkit-scrollbar { display: none; }
+@media (prefers-reduced-motion: reduce) { .ma * { animation: none !important; transition: none !important; } }
