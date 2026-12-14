@@ -1,3 +1,11 @@
+/**
+ * In-process background worker: atomic job claiming, heartbeats, stale-job
+ * recovery, premium expiry, broadcasts, tmp/archive cleanup, and a graceful,
+ * bounded drain shutdown.
+ *
+ * Job claiming is atomic across instances: the UPDATE ... WHERE id = (SELECT ...
+ * FOR UPDATE SKIP LOCKED) guarantees no two workers process the same job.
+ */
 import crypto from "node:crypto";
 import { and, eq, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -12,13 +20,17 @@ import { runArchiveCleanup } from "@/services/cleanup";
 import { processJob } from "./processor";
 
 const INSTANCE = crypto.randomBytes(3).toString("hex");
-const state = { running: false, active: 0, processed: 0, startedAt: 0 };
-let stopping = false;
 
-/**
- * Atomically claims the next runnable job. FOR UPDATE SKIP LOCKED guarantees that several worker
- * instances (or slots) never process the same job twice.
- */
+const state = {
+  running: false,
+  active: 0,
+  processed: 0,
+  startedAt: 0,
+  stopRequested: false,
+};
+
+/** Atomically claims the next runnable job. FOR UPDATE SKIP LOCKED guarantees that several worker
+ * instances (or slots) never process the same job twice. */
 export async function claimJob() {
   const res = await db.execute(sql`
     UPDATE downloads SET status = 'processing', stage = 'starting', attempts = attempts + 1, started_at = now(), heartbeat_at = now()
@@ -50,7 +62,7 @@ export async function recoverStaleJobs(): Promise<number> {
 }
 
 async function slot(n: number) {
-  while (!stopping) {
+  while (!state.stopRequested) {
     let job = null;
     try {
       job = await claimJob();
@@ -96,20 +108,32 @@ async function heartbeat() {
     .catch(() => undefined);
 }
 
+/** Bounded wait: resolves when the active job count reaches 0 (or maxWaitMs elapses). */
+function waitForDrain(maxWaitMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = () => {
+      if (state.active === 0 || Date.now() - started >= maxWaitMs) return resolve();
+      setTimeout(tick, 150);
+    };
+    tick();
+  });
+}
+
 export function startWorker() {
   const g = globalThis as { __mdWorker?: boolean };
   if (g.__mdWorker || state.running) return;
   g.__mdWorker = true;
   state.running = true;
   state.startedAt = Date.now();
-  stopping = false;
+  state.stopRequested = false;
   const c = cfg();
   log("info", "worker", "Worker starting", { instance: INSTANCE, concurrency: c.workerConcurrency });
 
   ensureSeed().catch((e) => log("error", "worker", "Seed failed (is the database migrated?)", { error: e instanceof Error ? e.message : String(e) }));
   for (let i = 0; i < c.workerConcurrency; i++) void slot(i);
 
-  const timers = [
+  let timers: NodeJS.Timeout[] = [
     setInterval(() => void heartbeat(), 10_000),
     setInterval(() => void tickBroadcasts().catch((e) => log("error", "worker", "Broadcast tick failed", { error: String(e) })), 1100),
     setInterval(() => void recoverStaleJobs().catch(() => undefined), 60_000),
@@ -120,12 +144,16 @@ export function startWorker() {
   timers.forEach((t) => t.unref());
   void heartbeat();
 
+  let shuttingDown = false;
   const shutdown = () => {
-    // Graceful shutdown: stop claiming, let in-flight jobs finish for a few seconds.
-    stopping = true;
+    if (shuttingDown) return;
+    shuttingDown = true;
+    state.stopRequested = true;
     timers.forEach(clearInterval);
+    timers = [];
     log("info", "worker", "Worker shutting down", { instance: INSTANCE, active: state.active });
-    setTimeout(() => process.exit(0), 8000).unref();
+    // Graceful shutdown: stop claiming, let in-flight jobs finish (bounded by a hard deadline).
+    void waitForDrain(8_000).then(() => process.exit(0));
   };
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
