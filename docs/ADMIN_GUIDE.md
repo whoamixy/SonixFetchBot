@@ -1,6 +1,6 @@
 # Admin guide
 
-Open `https://<your-domain>/admin` (works well on phones – use the ☰ menu).
+Open `https://<your-domain>/admin` (works well on phones – use the menu).
 
 ## First login
 * If `ADMIN_USERNAME` / `ADMIN_PASSWORD` were set, sign in with them.

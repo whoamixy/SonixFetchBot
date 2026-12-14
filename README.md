@@ -1,4 +1,4 @@
-# 🎵 Melodia — Telegram Music Platform
+# Melodia — Telegram Music Platform
 
 A complete, deployable platform for **legal** music delivery on Telegram:
 

@@ -28,8 +28,8 @@ export function Overview() {
         <Stat label="Successful" value={dl.done} tone="ok" sub={`${rate}% success rate`} />
         <Stat label="Failed" value={dl.failed} tone={dl.failed ? "bad" : undefined} sub={`${dl.cancelled} cancelled`} />
         <Stat label="Active jobs" value={dl.active} sub={`${dl.queued} queued`} tone={dl.active ? "warn" : undefined} />
-        <Stat label="Revenue (Stars)" value={`⭐ ${d.payments.premium_stars + d.payments.donation_stars - d.payments.refunded_stars}`} sub={`premium ${d.payments.premium_stars} • donations ${d.payments.donation_stars}`} />
-        <Stat label="Refunded" value={`⭐ ${d.payments.refunded_stars}`} />
+        <Stat label="Revenue (Stars)" value={`Stars ${d.payments.premium_stars + d.payments.donation_stars - d.payments.refunded_stars}`} sub={`premium ${d.payments.premium_stars} • donations ${d.payments.donation_stars}`} />
+        <Stat label="Refunded" value={`Stars ${d.payments.refunded_stars}`} />
         <Stat label="Archive" value={d.health.storage.files} sub={`${fmtBytes(d.health.storage.bytes)} used`} />
         <Stat label="Workers online" value={workersAlive} tone={workersAlive ? "ok" : "bad"} sub={workersAlive ? "processing queue" : "no worker heartbeat!"} />
       </div>
@@ -44,11 +44,11 @@ export function Overview() {
           <ChartLabels data={d.series.newUsers} />
         </Card>
         <Card title="Failed downloads — last 14 days">
-          <BarChart data={d.series.failed} color="#f43f5e" />
+          <BarChart data={d.series.failed} color="#ef4444" />
           <ChartLabels data={d.series.failed} />
         </Card>
         <Card title="Revenue (Stars) — last 14 days">
-          <BarChart data={d.series.revenue} color="#f59e0b" />
+          <BarChart data={d.series.revenue} color="#f5b942" />
           <ChartLabels data={d.series.revenue} />
         </Card>
       </div>
@@ -64,7 +64,7 @@ export function Overview() {
                 <Td><Pill tone={statusTone(p.status)}>{p.status}</Pill></Td>
                 <Td>{p.latencyMs != null ? `${p.latencyMs} ms` : "–"}</Td>
                 <Td>{p.failures} / {p.requests}</Td>
-                <Td className="max-w-[240px] truncate text-xs text-slate-500">{p.lastError ?? ""}</Td>
+                <Td className="max-w-[240px] truncate text-xs text-mute">{p.lastError ?? ""}</Td>
               </tr>
             ))}
           </Table>
@@ -78,10 +78,10 @@ export function Overview() {
             {!d.health.workers.length && <li className="flex justify-between"><span>Worker</span><Pill tone="red">none</Pill></li>}
             <li className="flex justify-between"><span>Disk free</span><span>{fmtBytes(d.health.storage.diskFreeBytes)}</span></li>
           </ul>
-          <h3 className="mb-2 mt-5 text-xs font-semibold uppercase text-slate-500">Top tracks</h3>
+          <h3 className="mb-2 mt-5 text-xs font-semibold uppercase text-mute">Top tracks</h3>
           <ol className="space-y-1 text-sm">
-            {d.top.map((t: any) => <li key={t.id} className="flex justify-between gap-2"><span className="truncate">{t.title} — {t.artist}</span><span className="text-slate-500">{t.download_count}</span></li>)}
-            {!d.top.length && <li className="text-slate-500">No downloads yet</li>}
+            {d.top.map((t: any) => <li key={t.id} className="flex justify-between gap-2"><span className="truncate">{t.title} — {t.artist}</span><span className="text-mute">{t.download_count}</span></li>)}
+            {!d.top.length && <li className="text-mute">No downloads yet</li>}
           </ol>
         </Card>
       </div>
@@ -99,7 +99,7 @@ export function Users({ can }: { can: Can }) {
   const { data, error, loading, reload } = useLoad<any>(`users?q=${encodeURIComponent(q)}&filter=${filter}&page=${page}`);
   if (sel) return <UserDetail id={sel} can={can} onBack={() => { setSel(null); void reload(); }} />;
   return (
-    <Card title="Users" right={<span className="text-xs text-slate-500">{data?.total ?? 0} total</span>}>
+    <Card title="Users" right={<span className="text-xs text-mute">{data?.total ?? 0} total</span>}>
       <div className="mb-3 flex flex-wrap gap-2">
         <input className={`${inputCls} max-w-xs`} placeholder="Search name, @username or Telegram ID" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} aria-label="Search users" />
         <select className={`${inputCls} max-w-[160px]`} value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }} aria-label="Filter">
@@ -110,12 +110,12 @@ export function Users({ can }: { can: Can }) {
         <>
           <Table head={["User", "Telegram ID", "Plan", "Status", "Last seen", ""]} empty="No users match">
             {data.items.map((u: any) => (
-              <tr key={u.id} className="hover:bg-slate-800/40">
-                <Td><div className="font-medium">{u.firstName ?? "—"} {u.isGuest && <Pill>guest</Pill>} {u.role === "admin" && <Pill tone="violet">admin</Pill>}</div><div className="text-xs text-slate-500">{u.username ? `@${u.username}` : ""}</div></Td>
+              <tr key={u.id} className="hover:bg-surface2/60">
+                <Td><div className="font-medium">{u.firstName ?? "—"} {u.isGuest && <Pill>guest</Pill>} {u.role === "admin" && <Pill tone="violet">admin</Pill>}</div><div className="text-xs text-mute">{u.username ? `@${u.username}` : ""}</div></Td>
                 <Td>{u.telegramId}</Td>
-                <Td>{u.plan !== "free" && u.premiumUntil && new Date(u.premiumUntil) > new Date() ? <Pill tone="violet">💎 {u.plan}</Pill> : <Pill>free</Pill>}</Td>
+                <Td>{u.plan !== "free" && u.premiumUntil && new Date(u.premiumUntil) > new Date() ? <Pill tone="violet">{u.plan}</Pill> : <Pill>free</Pill>}</Td>
                 <Td><Pill tone={statusTone(u.status)}>{u.status}</Pill></Td>
-                <Td className="text-xs text-slate-400">{fmtDate(u.lastSeenAt)}</Td>
+                <Td className="text-xs text-mute">{fmtDate(u.lastSeenAt)}</Td>
                 <Td><Btn small onClick={() => setSel(u.id)}>Open</Btn></Td>
               </tr>
             ))}
@@ -130,7 +130,7 @@ export function Users({ can }: { can: Can }) {
 export function Pager({ page, total, size, onPage }: { page: number; total: number; size: number; onPage: (p: number) => void }) {
   const pages = Math.max(1, Math.ceil(total / size));
   return (
-    <div className="mt-3 flex items-center justify-between text-sm text-slate-400">
+    <div className="mt-3 flex items-center justify-between text-sm text-mute">
       <span>Page {page} / {pages}</span>
       <div className="flex gap-2"><Btn small disabled={page <= 1} onClick={() => onPage(page - 1)}>Prev</Btn><Btn small disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</Btn></div>
     </div>
@@ -152,18 +152,18 @@ function UserDetail({ id, can, onBack }: { id: number; can: Can; onBack: () => v
   return (
     <div className="space-y-4">
       <Btn small onClick={onBack}>← Back to users</Btn>
-      {msg && <div className="rounded-lg bg-slate-800 px-3 py-2 text-sm" role="status">{msg}</div>}
+      {msg && <div className="rounded-lg bg-surface2 px-3 py-2 text-sm" role="status">{msg}</div>}
       <Card title={`${u.firstName ?? "User"} ${u.username ? "@" + u.username : ""}`}>
         <div className="grid gap-4 md:grid-cols-2">
           <dl className="space-y-1 text-sm">
-            <div className="flex justify-between"><dt className="text-slate-500">Telegram ID</dt><dd>{u.telegramId}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Role</dt><dd>{u.role}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Status</dt><dd><Pill tone={statusTone(u.status)}>{u.status}</Pill> {u.restrictedReason}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Plan</dt><dd>{premium ? `💎 ${u.plan} until ${fmtDate(u.premiumUntil)}` : "free"}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Custom daily limit</dt><dd>{u.customDailyLimit ?? "plan default"}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Favorites</dt><dd>{data.favorites}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Joined / last seen</dt><dd>{fmtDate(u.createdAt)} / {fmtDate(u.lastSeenAt)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Bot blocked</dt><dd>{u.botBlocked ? "yes" : "no"}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Telegram ID</dt><dd>{u.telegramId}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Role</dt><dd>{u.role}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Status</dt><dd><Pill tone={statusTone(u.status)}>{u.status}</Pill> {u.restrictedReason}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Plan</dt><dd>{premium ? `${u.plan} until ${fmtDate(u.premiumUntil)}` : "free"}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Custom daily limit</dt><dd>{u.customDailyLimit ?? "plan default"}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Favorites</dt><dd>{data.favorites}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Joined / last seen</dt><dd>{fmtDate(u.createdAt)} / {fmtDate(u.lastSeenAt)}</dd></div>
+            <div className="flex justify-between"><dt className="text-mute">Bot blocked</dt><dd>{u.botBlocked ? "yes" : "no"}</dd></div>
           </dl>
           <div className="space-y-3">
             {can("users:write") && (u.status === "active"
@@ -182,13 +182,13 @@ function UserDetail({ id, can, onBack }: { id: number; can: Can; onBack: () => v
       <Card title="Download history">
         <Table head={["When", "Track", "Status", "Quality", "Source"]} empty="No downloads">
           {data.downloads.map((x: any) => (
-            <tr key={x.job.id}><Td className="text-xs">{fmtDate(x.job.createdAt)}</Td><Td>{x.title} <span className="text-slate-500">— {x.artist}</span></Td><Td><Pill tone={statusTone(x.job.status)}>{x.job.status}</Pill></Td><Td>{x.job.quality}</Td><Td>{x.job.source}</Td></tr>
+            <tr key={x.job.id}><Td className="text-xs">{fmtDate(x.job.createdAt)}</Td><Td>{x.title} <span className="text-mute">— {x.artist}</span></Td><Td><Pill tone={statusTone(x.job.status)}>{x.job.status}</Pill></Td><Td>{x.job.quality}</Td><Td>{x.job.source}</Td></tr>
           ))}
         </Table>
       </Card>
       <Card title="Payments">
         <Table head={["When", "Kind", "Amount", "Status"]} empty="No payments">
-          {data.payments.map((p: any) => <tr key={p.id}><Td className="text-xs">{fmtDate(p.createdAt)}</Td><Td>{p.kind}</Td><Td>⭐ {p.amount}</Td><Td><Pill tone={statusTone(p.status)}>{p.status}</Pill></Td></tr>)}
+          {data.payments.map((p: any) => <tr key={p.id}><Td className="text-xs">{fmtDate(p.createdAt)}</Td><Td>{p.kind}</Td><Td>Stars {p.amount}</Td><Td><Pill tone={statusTone(p.status)}>{p.status}</Pill></Td></tr>)}
         </Table>
       </Card>
     </div>
@@ -206,10 +206,10 @@ export function Archive({ can }: { can: Can }) {
   const run = async (fn: () => Promise<any>) => { try { await fn(); await reload(); } catch (e: any) { alert(e.message); } };
   const rows = (items: any[]) => items.map((t) => (
     <tr key={t.id} className={t.hidden ? "opacity-50" : ""}>
-      <Td><div className="font-medium">{t.title}</div><div className="text-xs text-slate-500">{t.artist}{t.album ? ` • ${t.album}` : ""}</div></Td>
+      <Td><div className="font-medium">{t.title}</div><div className="text-xs text-mute">{t.artist}{t.album ? ` • ${t.album}` : ""}</div></Td>
       <Td>{t.provider}</Td>
       <Td className="text-xs">{t.license ?? "–"}</Td>
-      <Td className="text-xs">{t.fileHash ? <>{t.fileFormat} {t.fileBitrate ? `${t.fileBitrate}k` : ""} · {fmtBytes(t.fileSize)}<div className="font-mono text-[10px] text-slate-500">{t.fileHash.slice(0, 12)}…</div></> : <Pill>not archived</Pill>}</Td>
+      <Td className="text-xs">{t.fileHash ? <>{t.fileFormat} {t.fileBitrate ? `${t.fileBitrate}k` : ""} · {fmtBytes(t.fileSize)}<div className="font-mono text-[10px] text-mute">{t.fileHash.slice(0, 12)}…</div></> : <Pill>not archived</Pill>}</Td>
       <Td>{t.downloadCount}</Td>
       <Td>
         {can("write") && <div className="flex flex-wrap gap-1">
@@ -225,8 +225,8 @@ export function Archive({ can }: { can: Can }) {
       {view !== "dupes" && <input className={`${inputCls} mb-3 max-w-xs`} placeholder="Search title, artist, album" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} aria-label="Search archive" />}
       {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading /> : view === "dupes" ? (
         data.groups.length ? data.groups.map((g: any) => (
-          <div key={g.hash} className="mb-4"><p className="mb-1 font-mono text-xs text-slate-500">sha256 {g.hash.slice(0, 20)}… — {g.tracks.length} records share one file</p><Table head={["Track", "Provider", "License", "File", "Downloads", ""]}>{rows(g.tracks)}</Table></div>
-        )) : <p className="py-8 text-center text-sm text-slate-500">No duplicate records. Identical audio is stored once (content-addressed).</p>
+          <div key={g.hash} className="mb-4"><p className="mb-1 font-mono text-xs text-mute">sha256 {g.hash.slice(0, 20)}… — {g.tracks.length} records share one file</p><Table head={["Track", "Provider", "License", "File", "Downloads", ""]}>{rows(g.tracks)}</Table></div>
+        )) : <p className="py-8 text-center text-sm text-mute">No duplicate records. Identical audio is stored once (content-addressed).</p>
       ) : (
         <><Table head={["Track", "Provider", "License", "File", "Downloads", ""]} empty="No tracks">{rows(data.items)}</Table><Pager page={page} total={data.total} size={data.pageSize} onPage={setPage} /></>
       )}
@@ -247,10 +247,10 @@ export function Downloads({ can }: { can: Can }) {
             <tr key={x.job.id}>
               <Td className="text-xs">{fmtDate(x.job.createdAt)}</Td>
               <Td>{x.firstName ?? x.username ?? "?"}</Td>
-              <Td>{x.title}<div className="text-xs text-slate-500">{x.provider}</div></Td>
+              <Td>{x.title}<div className="text-xs text-mute">{x.provider}</div></Td>
               <Td><Pill tone={statusTone(x.job.status)}>{x.job.status}</Pill></Td>
               <Td>{x.job.status === "processing" ? `${x.job.stage} ${x.job.progress}%` : x.job.status === "done" ? fmtBytes(x.job.bytes) : "–"}</Td>
-              <Td className="max-w-[220px] truncate text-xs text-rose-300" >{x.job.error}{x.job.attempts > 1 ? ` (attempt ${x.job.attempts})` : ""}</Td>
+              <Td className="max-w-[220px] truncate text-xs text-bad" >{x.job.error}{x.job.attempts > 1 ? ` (attempt ${x.job.attempts})` : ""}</Td>
               <Td>{can("write") && ["queued", "processing"].includes(x.job.status) && <Btn small tone="danger" onClick={async () => { await adm(`downloads/${x.job.id}/cancel`, { method: "POST", body: {} }).catch((e) => alert(e.message)); void reload(); }}>Cancel</Btn>}</Td>
             </tr>
           ))}
@@ -273,20 +273,20 @@ export function Providers({ can }: { can: Can }) {
     <div className="grid gap-4 lg:grid-cols-2">
       {data.items.map((p: any) => (
         <Card key={p.key} title={p.name} right={<Pill tone={statusTone(p.lastStatus)}>{p.lastStatus}</Pill>}>
-          <p className="text-sm text-slate-400">{p.description}</p>
+          <p className="text-sm text-mute">{p.description}</p>
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {Object.entries(p.capabilities).map(([k, v]) => <Pill key={k} tone={v ? "green" : "slate"}>{v ? "✓" : "✕"} {k}</Pill>)}
+            {Object.entries(p.capabilities).map(([k, v]) => <Pill key={k} tone={v ? "green" : "slate"}>{k}</Pill>)}
           </div>
-          {!p.configured && <p className="mt-3 rounded-lg bg-amber-950/50 p-2 text-xs text-amber-300">Not configured: {p.configHint}</p>}
+          {!p.configured && <p className="mt-3 rounded-lg bg-amber-950/50 p-2 text-xs text-amber">Not configured: {p.configHint}</p>}
           <dl className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="rounded-lg bg-slate-800 p-2"><dt className="text-slate-500">Requests</dt><dd className="text-base font-bold">{p.requests}</dd></div>
-            <div className="rounded-lg bg-slate-800 p-2"><dt className="text-slate-500">Failures</dt><dd className="text-base font-bold">{p.failures}</dd></div>
-            <div className="rounded-lg bg-slate-800 p-2"><dt className="text-slate-500">Latency</dt><dd className="text-base font-bold">{p.lastLatencyMs ?? "–"}{p.lastLatencyMs != null && "ms"}</dd></div>
+            <div className="rounded-lg bg-surface2 p-2"><dt className="text-mute">Requests</dt><dd className="text-base font-bold">{p.requests}</dd></div>
+            <div className="rounded-lg bg-surface2 p-2"><dt className="text-mute">Failures</dt><dd className="text-base font-bold">{p.failures}</dd></div>
+            <div className="rounded-lg bg-surface2 p-2"><dt className="text-mute">Latency</dt><dd className="text-base font-bold">{p.lastLatencyMs ?? "–"}{p.lastLatencyMs != null && "ms"}</dd></div>
           </dl>
-          {p.lastError && <p className="mt-3 break-words rounded-lg bg-rose-950/40 p-2 text-xs text-rose-300">Last error: {p.lastError}</p>}
-          {res[p.key] && <p className="mt-3 text-xs text-slate-300">{res[p.key]}</p>}
+          {p.lastError && <p className="mt-3 break-words rounded-lg bg-bad/10 p-2 text-xs text-bad">Last error: {p.lastError}</p>}
+          {res[p.key] && <p className="mt-3 text-xs text-ink">{res[p.key]}</p>}
           {can("write") && (
-            <div className="mt-4 space-y-3 border-t border-slate-800 pt-3">
+            <div className="mt-4 space-y-3 border-t border-line pt-3">
               <div className="flex flex-wrap items-end gap-3">
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={p.enabled} onChange={(e) => patch(p.key, { enabled: e.target.checked })} className="h-4 w-4" /> Enabled</label>
                 <Field label="Priority (low = first)"><input className={`${inputCls} !w-24`} defaultValue={p.priority} inputMode="numeric" onBlur={(e) => Number(e.target.value) !== p.priority && patch(p.key, { priority: Number(e.target.value) })} /></Field>
@@ -295,7 +295,7 @@ export function Providers({ can }: { can: Can }) {
                   <Field label="Timeout (ms)"><input className={`${inputCls} !w-28`} defaultValue={String(p.config.timeoutMs ?? "")} placeholder="8000" inputMode="numeric" onBlur={(e) => e.target.value && patch(p.key, { config: { ...p.config, timeoutMs: Number(e.target.value) } })} /></Field>
                 </>}
               </div>
-              <Btn small disabled={testing === p.key} onClick={async () => { setTesting(p.key); try { const r = await adm(`providers/${p.key}/test`, { method: "POST", body: {} }); setRes((s) => ({ ...s, [p.key]: r.ok ? `✅ OK — ${r.results} results in ${r.latencyMs} ms` : `❌ ${r.error}` })); } catch (e: any) { setRes((s) => ({ ...s, [p.key]: `❌ ${e.message}` })); } setTesting(null); await reload(); }}>{testing === p.key ? "Testing…" : "Test connection"}</Btn>
+              <Btn small disabled={testing === p.key} onClick={async () => { setTesting(p.key); try { const r = await adm(`providers/${p.key}/test`, { method: "POST", body: {} }); setRes((s) => ({ ...s, [p.key]: r.ok ? ` OK — ${r.results} results in ${r.latencyMs} ms` : ` ${r.error}` })); } catch (e: any) { setRes((s) => ({ ...s, [p.key]: ` ${e.message}` })); } setTesting(null); await reload(); }}>{testing === p.key ? "Testing…" : "Test connection"}</Btn>
             </div>
           )}
         </Card>

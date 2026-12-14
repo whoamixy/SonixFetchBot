@@ -6,7 +6,7 @@ export interface Point {
 }
 
 /** Dependency-free SVG bar chart. */
-export function BarChart({ data, color = "#8b5cf6", height = 140 }: { data: Point[]; color?: string; height?: number }) {
+export function BarChart({ data, color = "#7c5cff", height = 140 }: { data: Point[]; color?: string; height?: number }) {
   const max = Math.max(1, ...data.map((d) => d.value));
   const w = 100 / Math.max(1, data.length);
   return (
@@ -24,7 +24,7 @@ export function BarChart({ data, color = "#8b5cf6", height = 140 }: { data: Poin
   );
 }
 
-export function LineChart({ data, color = "#22d3ee", height = 140 }: { data: Point[]; color?: string; height?: number }) {
+export function LineChart({ data, color = "#3b82f6", height = 140 }: { data: Point[]; color?: string; height?: number }) {
   const max = Math.max(1, ...data.map((d) => d.value));
   const H = height / 2;
   const step = 100 / Math.max(1, data.length - 1);
@@ -45,7 +45,7 @@ export function LineChart({ data, color = "#22d3ee", height = 140 }: { data: Poi
 
 export function ChartLabels({ data }: { data: Point[] }) {
   return (
-    <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+    <div className="mt-1 flex justify-between text-[10px] text-mute">
       <span>{data[0]?.label}</span>
       <span>{data[data.length - 1]?.label}</span>
     </div>

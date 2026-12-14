@@ -255,7 +255,7 @@ describe("broadcast system", () => {
     tg.restore();
     tg = fakeTelegram((m, body) => (m === "sendMessage" && body.chat_id === 6003 ? { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" } : undefined));
 
-    const draft = (await admin.post("broadcasts", { text: "📢 <b>Hello</b>", audience: "all" }, cookie)).json;
+    const draft = (await admin.post("broadcasts", { text: "<b>Hello</b>", audience: "all" }, cookie)).json;
     expect(draft.status).toBe("draft");
     expect((await admin.post(`broadcasts/${draft.id}/start`, {}, cookie)).status).toBe(200);
     for (let i = 0; i < 3; i++) await tickBroadcasts();

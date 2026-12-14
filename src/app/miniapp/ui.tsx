@@ -103,7 +103,7 @@ export function Cover({ src, size = 56, title }: { src?: string | null; size?: n
 }
 
 export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "ok" | "warn" | "premium" }) {
-  const colors = { neutral: "var(--hint)", ok: "var(--ok)", warn: "#f59e0b", premium: "#f9a8d4" }[tone];
+  const colors = { neutral: "var(--hint)", ok: "var(--ok)", warn: "var(--warn)", premium: "var(--accent)" }[tone];
   return (
     <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ color: colors, background: `color-mix(in srgb, ${colors} 14%, transparent)` }}>
       {children}
@@ -125,7 +125,7 @@ export function TrackRow({ t, onOpen, right }: { t: Track; onOpen: () => void; r
           <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
             <Badge>{fmtDuration(t.durationSec)}</Badge>
             <Badge>{t.provider}</Badge>
-            {t.archived && <Badge tone="ok">⚡ instant</Badge>}
+            {t.archived && <Badge tone="ok"> instant</Badge>}
             {!t.downloadable && (
               <Badge tone="warn">
                 <Lock size={10} /> listen only

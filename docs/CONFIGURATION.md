@@ -5,7 +5,7 @@ Two layers: **environment variables** (secrets & infrastructure, set on the host
 ## Environment variables
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `DATABASE_URL` | ✅ | – | PostgreSQL connection string |
+| `DATABASE_URL` | yes | – | PostgreSQL connection string |
 | `TELEGRAM_BOT_TOKEN` | for bot | – | From @BotFather. Never shown in the dashboard/logs |
 | `TELEGRAM_BOT_USERNAME` | no | – | Used for deep links |
 | `TELEGRAM_WEBHOOK_SECRET` | for bot | – | Verified on every webhook call (`X-Telegram-Bot-Api-Secret-Token`). The webhook refuses all traffic (HTTP 503) if unset |
@@ -40,9 +40,9 @@ Set price/duration in the Plans tab; donation amounts in Bot & Branding → Dona
 ## Providers
 | Provider | Search | Full audio | Download | Notes |
 |---|---|---|---|---|
-| Central Archive | ✅ | ✅ | ✅ | Files previously downloaded under an open license |
-| Jamendo | ✅ | ✅ | only if the artist allows (`audiodownload_allowed`) and a CC license is present | needs `JAMENDO_CLIENT_ID` |
-| Internet Archive | ✅ | ✅ | only items with a CC/public-domain `licenseurl` | first best audio file of the item |
-| Audius | ✅ | stream only | only for tracks whose artist enabled downloads | preview/stream in the Mini App |
+| Central Archive | yes | yes | yes | Files previously downloaded under an open license |
+| Jamendo | yes | yes | only if the artist allows (`audiodownload_allowed`) and a CC license is present | needs `JAMENDO_CLIENT_ID` |
+| Internet Archive | yes | yes | only items with a CC/public-domain `licenseurl` | first best audio file of the item |
+| Audius | yes | stream only | only for tracks whose artist enabled downloads | preview/stream in the Mini App |
 
 To add a provider implement `MusicProvider` (`src/providers/types.ts`), register it in `src/providers/registry.ts`, and add a row in `ensureProviderRows()`.

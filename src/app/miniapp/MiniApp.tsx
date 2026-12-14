@@ -99,8 +99,8 @@ export default function MiniApp() {
         tg.expand?.();
         tg.disableVerticalSwipes?.();
         try {
-          tg.setHeaderColor?.(tg.themeParams?.bg_color ?? "#0b0b14");
-          tg.setBackgroundColor?.(tg.themeParams?.bg_color ?? "#0b0b14");
+          tg.setHeaderColor?.(tg.themeParams?.bg_color ?? "#0b0b0d");
+          tg.setBackgroundColor?.(tg.themeParams?.bg_color ?? "#0b0b0d");
         } catch {}
         const setVh = () => document.documentElement.style.setProperty("--vh", `${tg.viewportStableHeight || window.innerHeight}px`);
         setVh();
@@ -283,7 +283,7 @@ export default function MiniApp() {
     <AppContext.Provider value={ctx}>
       <div className="ma">
         <audio ref={audio} preload="none" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
-        {config.maintenance && <div className="px-4 py-2 text-center text-sm" style={{ background: "#f59e0b", color: "#000" }}>Maintenance in progress — some features may be unavailable.</div>}
+        {config.maintenance && <div className="px-4 py-2 text-center text-sm" style={{ background: "#f5b942", color: "#0b0b0d" }}>Maintenance in progress — some features may be unavailable.</div>}
         <div ref={scroller} className="mx-auto max-w-md px-4" style={{ paddingTop: "calc(var(--tg-content-safe-area-inset-top, 0px) + var(--tg-safe-area-inset-top, 0px) + 8px)", paddingBottom: "calc(150px + env(safe-area-inset-bottom, 0px))" }}>
           {stack.length > 1 && !tgRef.current?.BackButton?.isVisible && (
             <button className="mt-1 text-sm font-semibold" style={{ color: "var(--hint)" }} onClick={pop} aria-label="Back">‹ Back</button>
@@ -314,7 +314,7 @@ export default function MiniApp() {
               const Icon = t.icon;
               return (
                 <li key={t.name}>
-                  <button className="relative flex w-16 flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium" aria-current={on ? "page" : undefined} style={{ color: on ? "#c4b5fd" : "var(--hint)" }} onClick={() => tab(t.name)}>
+                  <button className="relative flex w-16 flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium" aria-current={on ? "page" : undefined} style={{ color: on ? "var(--accent)" : "var(--hint)" }} onClick={() => tab(t.name)}>
                     <Icon size={22} strokeWidth={on ? 2.6 : 2} />
                     {t.label}
                     {t.name === "library" && activeCount > 0 && <span className="grad absolute right-2 top-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] text-white">{activeCount}</span>}
@@ -327,7 +327,7 @@ export default function MiniApp() {
 
         <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex flex-col items-center gap-2 px-4" aria-live="polite">
           {toasts.map((t) => (
-            <div key={t.id} className="pop pointer-events-auto max-w-sm rounded-2xl px-4 py-2.5 text-sm font-medium text-white shadow-xl" style={{ background: t.kind === "error" ? "#b91c1c" : t.kind === "ok" ? "#15803d" : "#27272f" }}>
+            <div key={t.id} className="pop pointer-events-auto max-w-sm rounded-2xl px-4 py-2.5 text-sm font-medium text-white shadow-xl" style={{ background: t.kind === "error" ? "#ef4444" : t.kind === "ok" ? "#a3e635" : "var(--card2)", color: t.kind === "ok" ? "#0b0b0d" : t.kind === "error" ? "#ffffff" : "var(--fg)" }}>
               {t.msg}
             </div>
           ))}
@@ -340,7 +340,7 @@ export default function MiniApp() {
               <p className="mt-1 text-sm" style={{ color: "var(--hint)" }}>{dialog.message}</p>
               <div className="mt-5 grid grid-cols-2 gap-2">
                 <button className="btn btn-ghost" onClick={() => { dialog.resolve(false); setDialog(null); }}>Keep</button>
-                <button className="btn btn-primary" style={dialog.danger ? { background: "#dc2626" } : undefined} onClick={() => { dialog.resolve(true); setDialog(null); }}>{dialog.confirmLabel ?? "Confirm"}</button>
+                <button className="btn btn-primary" style={dialog.danger ? { background: "#ef4444" } : undefined} onClick={() => { dialog.resolve(true); setDialog(null); }}>{dialog.confirmLabel ?? "Confirm"}</button>
               </div>
             </>
           )}
