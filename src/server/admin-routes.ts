@@ -1,7 +1,8 @@
 import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { adminUsers, broadcasts, downloads, favorites, logs, payments, plans, tracks, users, type AdminUser } from "@/db/schema";
-import { tg } from "@/bot/telegram";
+import { tg, TelegramError } from "@/bot/telegram";
+import { registerWebhook } from "@/bot/webhook";
 import { ApiError, json, v, type RouteDef } from "@/lib/api";
 import { cfg, configStatus } from "@/lib/config";
 import { log } from "@/lib/log";
@@ -540,31 +541,15 @@ export const adminRoutes: RouteDef<Auth>[] = [
         audit(a, "Deleted webhook");
         return { ok: true };
       }
-      if (!c.appUrl.startsWith("https://")) throw new ApiError(400, "APP_URL must be a public https URL", "not_configured");
-      if (!/^[A-Za-z0-9_-]{16,256}$/.test(c.webhookSecret)) throw new ApiError(400, "TELEGRAM_WEBHOOK_SECRET must be 16–256 chars of A-Z a-z 0-9 _ -", "not_configured");
-      await tg("setWebhook", {
-        url: `${c.appUrl}/api/telegram/webhook`,
-        secret_token: c.webhookSecret,
-        allowed_updates: ["message", "callback_query", "pre_checkout_query", "my_chat_member"],
-        max_connections: 40,
-      });
-      await tg("setMyCommands", {
-        commands: [
-          { command: "start", description: "Open the main menu" },
-          { command: "search", description: "Search for music" },
-          { command: "quality", description: "Audio quality" },
-          { command: "premium", description: "Premium membership" },
-          { command: "donate", description: "Support the project" },
-          { command: "settings", description: "Your settings" },
-          { command: "help", description: "Help & support" },
-          { command: "about", description: "About" },
-          { command: "privacy", description: "Privacy policy" },
-          { command: "terms", description: "Terms of service" },
-          { command: "cancel", description: "Cancel current operation" },
-        ],
-      });
+      let url: string;
+      try {
+        url = await registerWebhook();
+      } catch (e) {
+        if (e instanceof TelegramError) throw e;
+        throw new ApiError(400, e instanceof Error ? e.message : "Webhook registration failed", "not_configured");
+      }
       audit(a, "Webhook configured");
-      return { ok: true, url: `${c.appUrl}/api/telegram/webhook` };
+      return { ok: true, url };
     },
   },
   {
