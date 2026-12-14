@@ -3,6 +3,7 @@ import { log } from "@/lib/log";
 import { scoreTrack } from "@/lib/relevance";
 import { archiveEnabled, enabledAdapters, recordProviderResult } from "@/providers/registry";
 import type { ProviderTrack } from "@/providers/types";
+import { recordSearch, youtubeCandidateQueries } from "@/services/trending";
 import { searchArchive, upsertProviderTrack } from "./tracks";
 
 const cache = new Map<string, { at: number; ids: number[] }>();
@@ -26,12 +27,20 @@ export function interleave<T>(lists: T[][]): T[] {
  * Searches the archive and all enabled providers in parallel. A failing provider degrades gracefully:
  * it is recorded (admin dashboard) and the others still answer.
  */
-export async function searchTracks(rawQuery: string, opts: { limit?: number; timeoutMs?: number } = {}): Promise<{ tracks: Track[]; errors: string[] }> {
+export async function searchTracks(
+  rawQuery: string,
+  opts: { limit?: number; timeoutMs?: number; signal?: AbortSignal; internal?: boolean } = {},
+): Promise<{ tracks: Track[]; errors: string[] }> {
   const query = normalizeQuery(rawQuery);
   const limit = opts.limit ?? 15;
   if (query.length < 2) return { tracks: [], errors: [] };
 
-  const key = `${query.toLowerCase()}|${limit}`;
+  // Record the query in the trending tracker (internal plumbing; never throws,
+  // never shown in UI). Skipped in internal YouTube-derived searches so derived
+  // queries do not inflate trending.
+  if (!opts.internal) recordSearch(query);
+
+  const key = `${query.toLowerCase()}|${limit}|${opts.internal ? "i" : "u"}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) {
     const { inArray } = await import("drizzle-orm");
@@ -53,7 +62,7 @@ export async function searchTracks(rawQuery: string, opts: { limit?: number; tim
         // Admin-configurable per-provider overrides (see Providers tab).
         const pLimit = Number(config.limit) > 0 ? Math.min(30, Number(config.limit)) : Math.ceil(limit / 2);
         const pTimeout = Number(config.timeoutMs) > 0 ? Math.min(20000, Number(config.timeoutMs)) : timeoutMs;
-        const res = await adapter.search(query, { limit: pLimit, timeoutMs: pTimeout });
+        const res = await adapter.search(query, { limit: pLimit, timeoutMs: pTimeout, signal: opts.signal });
         await recordProviderResult(adapter.key, true, Date.now() - t0);
         return res;
       } catch (e) {
@@ -89,9 +98,61 @@ export async function searchTracks(rawQuery: string, opts: { limit?: number; tim
     ranked.slice(0, limit).map(async ({ kind, t }) => (kind === "archive" ? (t as Track) : await upsertProviderTrack(t as ProviderTrack))),
   );
 
+  // YouTube discovery (backend-only): derive candidate queries from YouTube's
+  // most-relevant videos for the same query and merge their licensed-source
+  // tracks into the result set. Never shown to users; never throws; bounded to
+  // one level of derived searches and deduped against the primary results.
+  // Skipped when the primary result set is already healthy so the inbox stays instant.
+  if (!opts.internal && rows.length < 3) {
+    const extra = await fetchYouTubeDerivedTracks(query, rows, opts);
+    if (extra.length) {
+      const seen = new Set(rows.map((r) => r.id));
+      for (const t of extra) {
+        if (seen.has(t.id)) continue;
+        seen.add(t.id);
+        rows.push(t);
+      }
+    }
+  }
+
   cache.set(key, { at: Date.now(), ids: rows.map((r) => r.id) });
   if (cache.size > 300) cache.delete(cache.keys().next().value as string);
   return { tracks: rows, errors };
+}
+
+/** Derived licensed-search tracks for YouTube-derived candidate queries (bounded by a hard deadline, never throws). */
+async function fetchYouTubeDerivedTracks(
+  query: string,
+  primary: Track[],
+  opts: { limit?: number; timeoutMs?: number; signal?: AbortSignal },
+): Promise<Track[]> {
+  try {
+    // Hard deadline: this must never slow the inbox beyond ~4s.
+    const deadline = AbortSignal.timeout(4000);
+    const signal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
+    const derived = await youtubeCandidateQueries(query, { max: 2, timeoutMs: 3500, signal });
+    if (!derived.length) return [];
+    const existing = new Set(primary.map((t) => t.id));
+    const settled = await Promise.allSettled(derived.map((d) => searchTracks(d, { limit: 5, internal: true, timeoutMs: 3500, signal })));
+    const out: Track[] = [];
+    const seenIds = new Set(existing);
+    const seenKeys = new Set(primary.map((t) => dedupeKey(t)));
+    for (const r of settled) {
+      if (r.status !== "fulfilled") continue;
+      for (const t of r.value.tracks) {
+        if (seenIds.has(t.id)) continue;
+        const k = dedupeKey(t);
+        if (seenKeys.has(k)) continue;
+        seenIds.add(t.id);
+        seenKeys.add(k);
+        out.push(t);
+        if (out.length >= Math.max(0, (opts.limit ?? 15) - existing.size)) return out;
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export function clearSearchCache() {

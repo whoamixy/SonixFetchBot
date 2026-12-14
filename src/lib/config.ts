@@ -33,6 +33,12 @@ export function cfg() {
       .filter((n) => Number.isFinite(n) && n > 0),
     jamendoClientId: e.JAMENDO_CLIENT_ID || "",
     audiusAppName: e.AUDIUS_APP_NAME || "TelegramMusicPlatform",
+    // Optional YouTube discovery/trending signals (backend-only, never surfaced in UI).
+    youtubeApiKey: clean(e.YOUTUBE_API_KEY),
+    youtubeRegion: (() => {
+      const r = clean(e.YOUTUBE_REGION).toUpperCase();
+      return /^[A-Z]{2}$/.test(r) ? r : "BD";
+    })(),
     storageDir: e.STORAGE_DIR || path.resolve(process.cwd(), "storage", "archive"),
     tmpDir: e.TMP_DIR || path.resolve(process.cwd(), "storage", "tmp"),
     workerEnabled: e.WORKER_ENABLED !== "false",
@@ -58,6 +64,8 @@ export function configStatus() {
     adminTelegramIds: c.adminTelegramIds.length,
     jamendoClientId: !!c.jamendoClientId,
     audiusAppName: c.audiusAppName,
+    youtubeEnabled: !!c.youtubeApiKey,
+    youtubeRegion: c.youtubeRegion,
     workerEnabled: c.workerEnabled,
     workerConcurrency: c.workerConcurrency,
     storageDir: c.storageDir,

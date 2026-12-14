@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Clock, Download, ExternalLink, Gem, Heart, Info, LifeBuoy, Lock, Pause, Play, RotateCcw, RotateCw, Search as SearchIcon, Send, Settings, Shield, Sparkles, Star, X } from "lucide-react";
 import { api, ApiFail, fmtBytes, fmtDuration, stripHtml, type Job, type Track } from "./api";
+import { formatDailyLimit } from "@/lib/quality";
 import { Badge, Cover, Empty, ErrorState, ProgressBar, Section, SkeletonRows, Spinner, TrackRow, useApp } from "./ui";
 
 function useFetch<T>(path: string | null, deps: unknown[] = []) {
@@ -78,7 +79,7 @@ export function HomeScreen() {
         <div className="flex items-center justify-between text-sm">
           <span className="font-semibold">Today’s downloads</span>
           <span style={{ color: "var(--hint)" }}>
-            {app.me.usedToday} / {app.me.dailyLimit}
+            {app.me.usedToday} / {formatDailyLimit(app.me.dailyLimit)}
           </span>
         </div>
         <div className="mt-2">
@@ -672,7 +673,7 @@ export function ProfileScreen() {
         <div className="mt-2 flex gap-2"><Badge tone={app.me.plan === "free" ? "neutral" : "premium"}>{app.me.planName}</Badge>{app.me.status !== "active" && <Badge tone="warn">Restricted</Badge>}</div>
       </div>
       <div className="card mt-5 p-4">
-        <div className="flex justify-between text-sm"><span className="font-semibold">Daily usage</span><span style={{ color: "var(--hint)" }}>{app.me.usedToday}/{app.me.dailyLimit}</span></div>
+        <div className="flex justify-between text-sm"><span className="font-semibold">Daily usage</span><span style={{ color: "var(--hint)" }}>{app.me.usedToday} / {formatDailyLimit(app.me.dailyLimit)}</span></div>
         <div className="mt-2"><ProgressBar value={app.me.dailyLimit ? (app.me.usedToday / app.me.dailyLimit) * 100 : 0} /></div>
       </div>
       <div className="card mt-4 divide-y" style={{ borderColor: "var(--line)" }}>

@@ -62,7 +62,7 @@ function PlanEditor({ plan, can, onSaved }: { plan: any; can: boolean; onSaved: 
       <div className="grid gap-3 md:grid-cols-3">
         <Field label="Name"><input className={inputCls} value={f.name} disabled={!can} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <div className="md:col-span-2"><Field label="Description"><input className={inputCls} value={f.description} disabled={!can} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field></div>
-        {num("dailyLimit", "Daily downloads")}
+        {num("dailyLimit", "Daily downloads", plan.key === "free" ? "Free is always limited" : "-1 = unlimited")}
         {num("maxFileMb", "Max file size (MB)")}
         {num("maxBitrate", "Max conversion bitrate (kbps)", "0 = original quality")}
         {num("concurrentJobs", "Concurrent downloads")}
