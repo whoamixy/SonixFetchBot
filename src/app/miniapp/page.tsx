@@ -12,7 +12,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   viewportFit: "cover",
-  themeColor: "#0b0b14",
+  themeColor: "#0b0b0d",
 };
 
 export default function Page() {

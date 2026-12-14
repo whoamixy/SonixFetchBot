@@ -82,7 +82,7 @@ export async function expirePremiums(): Promise<number> {
     .returning({ tg: users.telegramId, guest: users.isGuest });
   for (const u of expired) {
     if (u.guest || !cfg().botToken) continue;
-    await sendMessage(u.tg, "⌛ Your Premium membership has expired. Use /premium to renew.").catch(() => undefined);
+    await sendMessage(u.tg, "Your Premium membership has expired. Use /premium to renew.").catch(() => undefined);
   }
   return expired.length;
 }

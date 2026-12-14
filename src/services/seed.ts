@@ -39,7 +39,7 @@ export async function ensureSeed(): Promise<void> {
         priority: 10,
         priceStars: 250,
         durationDays: 30,
-        features: ["100 downloads per day", "Up to 50 MB files", "Original quality", "Priority queue", "💎 Premium badge"],
+        features: ["100 downloads per day", "Up to 50 MB files", "Original quality", "Priority queue", "Premium badge"],
         sortOrder: 1,
       },
     ])

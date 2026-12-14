@@ -71,7 +71,7 @@ async function vars(user: User) {
 async function mainMenu(user: User): Promise<{ text: string; kb: Keyboard }> {
   const [texts, buttons, menu, ann] = await Promise.all([getSetting("bot.texts"), getSetting("bot.buttons"), getSetting("bot.menu"), getSetting("bot.announcement")]);
   let text = render(texts.welcome, await vars(user));
-  if (ann.enabled && ann.text) text += `\n\n📢 ${ann.text}`;
+  if (ann.enabled && ann.text) text += `\n\n ${ann.text}`;
   const labels = buttons as Record<string, string>;
   const items = menu.items.filter((k) => labels[k]).map((k) => ({ text: labels[k], callback_data: `menu:${k}` }));
   const kb: Keyboard = [];
@@ -87,8 +87,8 @@ const navRow = async (back = "menu:main"): Promise<Keyboard[number]> => {
 };
 
 function trackLine(t: Track, i?: number): string {
-  const meta = [t.album ? `💿 ${escHtml(t.album)}` : null, `⏱ ${formatDuration(t.durationSec)}`, t.sourceQuality ? escHtml(t.sourceQuality) : null, `📡 ${escHtml(t.provider)}`].filter(Boolean).join(" • ");
-  return `${i !== undefined ? `<b>${i}.</b> ` : ""}🎵 <b>${escHtml(t.title)}</b> — ${escHtml(t.artist)}${t.downloadable ? "" : " 🔒"}\n     ${meta}`;
+  const meta = [t.album ? escHtml(t.album) : null, formatDuration(t.durationSec), t.sourceQuality ? escHtml(t.sourceQuality) : null, escHtml(t.provider)].filter(Boolean).join(" • ");
+  return `${i !== undefined ? `<b>${i}.</b> ` : ""}<b>${escHtml(t.title)}</b> — ${escHtml(t.artist)}${t.downloadable ? "" : "  (listen only)"}\n     ${meta}`;
 }
 
 /* ----------------------------------------------------------------- screens */
@@ -102,7 +102,7 @@ async function screenText(ctx: Ctx, key: "help" | "about" | "privacy" | "terms")
   const [texts, b] = await Promise.all([getSetting("bot.texts"), getSetting("bot.branding")]);
   const kb: Keyboard = [];
   const support = b.supportUsername ? `https://t.me/${b.supportUsername.replace(/^@/, "")}` : safeUrl(b.supportUrl);
-  if (key === "help" && support) kb.push([{ text: "💬 Contact support", url: support }]);
+  if (key === "help" && support) kb.push([{ text: "Contact support", url: support }]);
   const url = miniAppUrl();
   if (key === "help" && url) kb.push([{ text: (await getSetting("bot.buttons")).miniapp, web_app: { url } }]);
   kb.push(await navRow());
@@ -111,7 +111,7 @@ async function screenText(ctx: Ctx, key: "help" | "about" | "privacy" | "terms")
 
 async function screenSearchPrompt(ctx: Ctx) {
   await setUserState(ctx.user.id, { mode: "search" });
-  await show(ctx, "🔎 <b>Search Music</b>\nSend me a <b>song title, artist, album or keywords</b>.\n\n<i>Example:</i> <code>lofi piano</code>", [await navRow()]);
+  await show(ctx, "<b>Search Music</b>\nSend me a <b>song title, artist, album or keywords</b>.\n\n<i>Example:</i> <code>lofi piano</code>", [await navRow()]);
 }
 
 async function screenResults(ctx: Ctx, ids: number[], query: string, page: number) {
@@ -122,26 +122,26 @@ async function screenResults(ctx: Ctx, ids: number[], query: string, page: numbe
   const byId = new Map(rows.map((r) => [r.id, r]));
   const list = slice.map((id) => byId.get(id)).filter(Boolean) as Track[];
   const text =
-    `🔎 <b>Results for “${escHtml(query)}”</b> (${p + 1}/${pages})\n\n` +
+    `<b>Results for “${escHtml(query)}”</b> (${p + 1}/${pages})\n\n` +
     list.map((t, i) => trackLine(t, i + 1)).join("\n\n") +
-    "\n\n<i>🔒 = listen/open only (license does not allow download)</i>";
+    "\n\n<i> = listen/open only (license does not allow download)</i>";
   const kb: Keyboard = [list.map((t, i) => ({ text: String(i + 1), callback_data: `trk:${t.id}` }))];
   const nav: Keyboard[number] = [];
-  if (p > 0) nav.push({ text: "◀️ Prev", callback_data: `sp:${p - 1}` });
-  if (p < pages - 1) nav.push({ text: "Next ▶️", callback_data: `sp:${p + 1}` });
+  if (p > 0) nav.push({ text: "Prev", callback_data: `sp:${p - 1}` });
+  if (p < pages - 1) nav.push({ text: "Next", callback_data: `sp:${p + 1}` });
   if (nav.length) kb.push(nav);
   kb.push(await navRow());
   await show(ctx, text, kb);
 }
 
 async function runSearch(ctx: Ctx, query: string) {
-  const wait = await sendMessage(ctx.chatId, `🔎 Searching for <b>${escHtml(query)}</b>…`);
+  const wait = await sendMessage(ctx.chatId, `Searching for <b>${escHtml(query)}</b>…`);
   const features = await getSetting("app.features");
   const { tracks: found, errors } = await searchTracks(query, { limit: features.resultLimit });
   await setUserState(ctx.user.id, { mode: "idle", q: query, ids: found.map((t) => t.id) });
   if (!found.length) {
-    const note = errors.length ? `\n\n⚠️ Some sources were unavailable (${errors.join(", ")}). Try again shortly.` : "";
-    await editMessage(ctx.chatId, wait.message_id, `😕 No results for <b>${escHtml(query)}</b>.${note}\nTry different keywords.`, [await navRow()]);
+    const note = errors.length ? `\n\nSome sources were unavailable (${errors.join(", ")}). Try again shortly.` : "";
+    await editMessage(ctx.chatId, wait.message_id, `No results for <b>${escHtml(query)}</b>.${note}\nTry different keywords.`, [await navRow()]);
     return;
   }
   await screenResults({ ...ctx, editId: wait.message_id }, found.map((t) => t.id), query, 0);
@@ -152,25 +152,25 @@ async function screenTrack(ctx: Ctx, id: number) {
   if (!t || t.hidden) return void (await sendMessage(ctx.chatId, "That track is no longer available."));
   const plan = await getUserPlan(ctx.user);
   const lines = [
-    `🎵 <b>${escHtml(t.title)}</b>`,
-    `👤 ${escHtml(t.artist)}`,
-    t.album ? `💿 ${escHtml(t.album)}` : null,
-    `⏱ ${formatDuration(t.durationSec)}`,
-    `📡 Source: ${escHtml(t.provider)}${t.sourceQuality ? ` • ${escHtml(t.sourceQuality)}` : ""}`,
-    t.license ? `📄 License: ${escHtml(t.license)}` : "📄 License: not specified",
-    t.fileHash ? "⚡ Available instantly from the archive" : null,
-    t.downloadable ? null : "\n🔒 <i>Downloading is not permitted for this track. You can open the source page.</i>",
+    `<b>${escHtml(t.title)}</b>`,
+    `${escHtml(t.artist)}`,
+    t.album ? `${escHtml(t.album)}` : null,
+    `${formatDuration(t.durationSec)}`,
+    `Source: ${escHtml(t.provider)}${t.sourceQuality ? ` • ${escHtml(t.sourceQuality)}` : ""}`,
+    t.license ? ` License: ${escHtml(t.license)}` : "License: not specified",
+    t.fileHash ? "Available instantly from the archive" : null,
+    t.downloadable ? null : "\n<i>Downloading is not permitted for this track. You can open the source page.</i>",
   ].filter(Boolean);
   const kb: Keyboard = [];
   if (t.downloadable) {
     const opts = availableQualities({ planMaxBitrate: plan.maxBitrate, sourceBitrateKbps: t.fileBitrate, ffmpeg: ffmpegAvailable() });
-    for (const o of opts) kb.push([{ text: `⬇️ ${o.label}`, callback_data: `dl:${t.id}:${o.value}` }]);
+    for (const o of opts) kb.push([{ text: `${o.label}`, callback_data: `dl:${t.id}:${o.value}` }]);
   }
-  const row: Keyboard[number] = [{ text: "⭐ Favorite", callback_data: `fav:${t.id}` }];
+  const row: Keyboard[number] = [{ text: "Favorite", callback_data: `fav:${t.id}` }];
   const src = safeUrl(t.sourceUrl);
-  if (src) row.push({ text: "🔗 Source", url: src });
+  if (src) row.push({ text: "Source", url: src });
   kb.push(row);
-  kb.push([{ text: "⬅️ Results", callback_data: "sp:0" }, { text: "🏠 Menu", callback_data: "menu:main" }]);
+  kb.push([{ text: "Results", callback_data: "sp:0" }, { text: "Menu", callback_data: "menu:main" }]);
   const art = safeUrl(t.artworkUrl);
   const text = lines.join("\n");
   try {
@@ -189,26 +189,26 @@ async function actionDownload(ctx: Ctx, trackId: number, quality: string, cbId: 
   if (!t) return void (await answerCallback(cbId, "Track not found", true));
   if (!QUALITY_CHOICES.includes(quality as never)) quality = "original";
   await answerCallback(cbId, "Added to queue…");
-  const status = await sendMessage(ctx.chatId, `⏳ <b>Queued</b>\n${escHtml(t.title)} — ${escHtml(t.artist)}`);
+  const status = await sendMessage(ctx.chatId, `<b>Queued</b>\n${escHtml(t.title)} — ${escHtml(t.artist)}`);
   const res = await enqueueDownload({ user: ctx.user, track: t, quality, source: "bot", chatId: ctx.chatId, statusMessageId: status.message_id });
   if (!res.ok) {
-    const kb: Keyboard = res.code === "daily_limit" ? [[{ text: "💎 Go Premium", callback_data: "menu:premium" }]] : [[{ text: "🏠 Menu", callback_data: "menu:main" }]];
-    await editMessage(ctx.chatId, status.message_id, `🚫 ${escHtml(res.message)}`, kb);
+    const kb: Keyboard = res.code === "daily_limit" ? [[{ text: "Go Premium", callback_data: "menu:premium" }]] : [[{ text: "Menu", callback_data: "menu:main" }]];
+    await editMessage(ctx.chatId, status.message_id, `${escHtml(res.message)}`, kb);
     return;
   }
   if (res.existing) {
     // Re-attach the live status message to the already-running job.
     await db.update(downloads).set({ statusMessageId: status.message_id, chatId: ctx.chatId }).where(eq(downloads.id, res.job.id));
   }
-  await editMessage(ctx.chatId, status.message_id, `⏳ <b>Queued</b> — position ${res.position || 1}\n${escHtml(t.title)} — ${escHtml(t.artist)}`, [[{ text: "✖️ Cancel", callback_data: `cx:${res.job.id}` }]]);
+  await editMessage(ctx.chatId, status.message_id, `<b>Queued</b> — position ${res.position || 1}\n${escHtml(t.title)} — ${escHtml(t.artist)}`, [[{ text: "Cancel", callback_data: `cx:${res.job.id}` }]]);
 }
 
 async function screenLibrary(ctx: Ctx, recent: boolean) {
   const hist = await userHistory(ctx.user.id, 40);
   const items = recent ? hist.slice(0, 8) : [...new Map(hist.filter((h) => h.job.status === "done").map((h) => [h.track.id, h])).values()].slice(0, 8);
-  const title = recent ? "🕘 <b>Recent Downloads</b>" : "📚 <b>My Library</b>";
-  if (!items.length) return show(ctx, `${title}\n\nNothing here yet. Search for a song to get started!`, [[{ text: "🔎 Search Music", callback_data: "menu:search" }], await navRow()]);
-  const icon = (s: string) => ({ done: "✅", failed: "❌", cancelled: "🚫", queued: "⏳", processing: "⏳" })[s] ?? "•";
+  const title = recent ? "<b>Recent Downloads</b>" : "<b>My Library</b>";
+  if (!items.length) return show(ctx, `${title}\n\nNothing here yet. Search for a song to get started!`, [[{ text: "Search Music", callback_data: "menu:search" }], await navRow()]);
+  const icon = (s: string) => ({ done: "Done", failed: "Failed", cancelled: "Cancelled", queued: "Queued", processing: "Processing" })[s] ?? "Unknown";
   const text = `${title}\n\n` + items.map((h) => `${icon(h.job.status)} <b>${escHtml(h.track.title)}</b> — ${escHtml(h.track.artist)}`).join("\n");
   const kb: Keyboard = items.map((h) => [{ text: `${h.track.title} — ${h.track.artist}`.slice(0, 55), callback_data: `trk:${h.track.id}` }]);
   kb.push(await navRow());
@@ -217,10 +217,10 @@ async function screenLibrary(ctx: Ctx, recent: boolean) {
 
 async function screenPopular(ctx: Ctx) {
   const list = await popularTracks(8);
-  if (!list.length) return show(ctx, "🔥 <b>Popular Music</b>\n\nNo downloads yet — be the first! Search for a song.", [[{ text: "🔎 Search Music", callback_data: "menu:search" }], await navRow()]);
-  const kb: Keyboard = list.map((t) => [{ text: `🎵 ${t.title} — ${t.artist}`.slice(0, 55), callback_data: `trk:${t.id}` }]);
+  if (!list.length) return show(ctx, "<b>Popular Music</b>\n\nNo downloads yet — be the first! Search for a song.", [[{ text: "Search Music", callback_data: "menu:search" }], await navRow()]);
+  const kb: Keyboard = list.map((t) => [{ text: `${t.title} — ${t.artist}`.slice(0, 55), callback_data: `trk:${t.id}` }]);
   kb.push(await navRow());
-  await show(ctx, "🔥 <b>Popular Music</b>\nMost downloaded by the community:", kb);
+  await show(ctx, "<b>Popular Music</b>\nMost downloaded by the community:", kb);
 }
 
 async function screenQuality(ctx: Ctx) {
@@ -228,12 +228,12 @@ async function screenQuality(ctx: Ctx) {
   const labels: Record<string, string> = { original: "Original (best available)", "320": "MP3 320 kbps", "192": "MP3 192 kbps", "128": "MP3 128 kbps" };
   const kb: Keyboard = QUALITY_CHOICES.map((q) => {
     const locked = q !== "original" ? plan.maxBitrate > 0 && Number(q) > plan.maxBitrate : plan.maxBitrate > 0 && false;
-    return [{ text: `${ctx.user.quality === q ? "✅ " : ""}${locked ? "🔒 " : ""}${labels[q]}`, callback_data: locked ? "menu:premium" : `q:${q}` }];
+    return [{ text: `${ctx.user.quality === q ? "(current) " : ""}${locked ? "(locked) " : ""}${labels[q]}`, callback_data: locked ? "menu:premium" : `q:${q}` }];
   });
   kb.push(await navRow());
   await show(
     ctx,
-    `🎚 <b>Audio Quality</b>\nCurrent: <b>${escHtml(labels[ctx.user.quality] ?? ctx.user.quality)}</b>\nYour plan (${escHtml(plan.name)}) converts up to ${plan.maxBitrate ? plan.maxBitrate + " kbps" : "original quality"}.\n\n<i>We never upscale: if a source is lower quality than your choice, you receive the original file. Conversion requires ffmpeg on the server (${ffmpegAvailable() ? "available" : "not available here"}).</i>`,
+    `<b>Audio Quality</b>\nCurrent: <b>${escHtml(labels[ctx.user.quality] ?? ctx.user.quality)}</b>\nYour plan (${escHtml(plan.name)}) converts up to ${plan.maxBitrate ? plan.maxBitrate + " kbps" : "original quality"}.\n\n<i>We never upscale: if a source is lower quality than your choice, you receive the original file. Conversion requires ffmpeg on the server (${ffmpegAvailable() ? "available" : "not available here"}).</i>`,
     kb,
   );
 }
@@ -241,11 +241,11 @@ async function screenQuality(ctx: Ctx) {
 async function screenSettings(ctx: Ctx) {
   const plan = await getUserPlan(ctx.user);
   const used = await downloadsToday(ctx.user.id);
-  const text = `⚙️ <b>Settings</b>\n\n👤 Plan: <b>${escHtml(plan.name)}</b>${effectivePlanKey(ctx.user) !== "free" && ctx.user.premiumUntil ? ` (until ${ctx.user.premiumUntil.toISOString().slice(0, 10)})` : ""}\n📥 Today: ${used}/${dailyLimitFor(ctx.user, plan)}\n🎚 Quality: ${escHtml(ctx.user.quality)}\n🏆 Donor wall: ${ctx.user.showDonor ? "visible" : "hidden"}`;
+  const text = `<b>Settings</b>\n\nPlan: <b>${escHtml(plan.name)}</b>${effectivePlanKey(ctx.user) !== "free" && ctx.user.premiumUntil ? ` (until ${ctx.user.premiumUntil.toISOString().slice(0, 10)})` : ""}\nToday: ${used}/${dailyLimitFor(ctx.user, plan)}\n Quality: ${escHtml(ctx.user.quality)}\n Donor wall: ${ctx.user.showDonor ? "visible" : "hidden"}`;
   await show(ctx, text, [
-    [{ text: "🎚 Audio Quality", callback_data: "menu:quality" }],
-    [{ text: `🏆 Donor recognition: ${ctx.user.showDonor ? "ON" : "OFF"}`, callback_data: "donor:toggle" }],
-    [{ text: "💎 Premium", callback_data: "menu:premium" }],
+    [{ text: "Audio Quality", callback_data: "menu:quality" }],
+    [{ text: `Donor recognition: ${ctx.user.showDonor ? "ON" : "OFF"}`, callback_data: "donor:toggle" }],
+    [{ text: "Premium", callback_data: "menu:premium" }],
     await navRow(),
   ]);
 }
@@ -255,18 +255,18 @@ async function screenPremium(ctx: Ctx) {
   const list = await db.select().from(plans).where(eq(plans.active, true)).orderBy(plans.sortOrder);
   const current = effectivePlanKey(ctx.user);
   const body = list
-    .map((p) => `<b>${escHtml(p.name)}</b>${p.key === current ? " ✅ (current)" : ""}${p.priceStars ? ` — ⭐ ${p.priceStars} / ${p.durationDays} days` : " — free"}\n${p.features.map((f) => `  • ${escHtml(f)}`).join("\n")}`)
+    .map((p) => `<b>${escHtml(p.name)}</b>${p.key === current ? "  (current)" : ""}${p.priceStars ? ` — Stars ${p.priceStars} / ${p.durationDays} days` : " — free"}\n${p.features.map((f) => `• ${escHtml(f)}`).join("\n")}`)
     .join("\n\n");
-  const kb: Keyboard = list.filter((p) => p.priceStars > 0).map((p) => [{ text: `💎 Get ${p.name} — ⭐ ${p.priceStars}`, callback_data: `buy:${p.key}` }]);
+  const kb: Keyboard = list.filter((p) => p.priceStars > 0).map((p) => [{ text: `Get ${p.name} — Stars ${p.priceStars}`, callback_data: `buy:${p.key}` }]);
   kb.push(await navRow());
-  const until = current !== "free" && ctx.user.premiumUntil ? `\n\n✅ Active until <b>${ctx.user.premiumUntil.toISOString().slice(0, 10)}</b>` : "";
+  const until = current !== "free" && ctx.user.premiumUntil ? `\n\nActive until <b>${ctx.user.premiumUntil.toISOString().slice(0, 10)}</b>` : "";
   await show(ctx, `${render(texts.premiumIntro, { brand: escHtml(b.name) })}\n\n${body}${until}`, kb);
 }
 
 async function screenDonate(ctx: Ctx) {
   const [texts, b, don] = await Promise.all([getSetting("bot.texts"), getSetting("bot.branding"), getSetting("bot.donation")]);
   if (!don.enabled) return show(ctx, "Donations are currently disabled.", [await navRow()]);
-  const row = don.amounts.map((a) => ({ text: `⭐ ${a}`, callback_data: `don:${a}` }));
+  const row = don.amounts.map((a) => ({ text: `Stars ${a}`, callback_data: `don:${a}` }));
   const kb: Keyboard = [];
   for (let i = 0; i < row.length; i += 3) kb.push(row.slice(i, i + 3));
   kb.push(await navRow());
@@ -290,7 +290,7 @@ async function screenAdmin(ctx: Ctx) {
   const [{ d, f, q }] = (await db.execute(sql`select count(*) filter (where status='done')::int d, count(*) filter (where status='failed')::int f, count(*) filter (where status in ('queued','processing'))::int q from downloads`)).rows as { d: number; f: number; q: number }[];
   const url = cfg().appUrl ? `${cfg().appUrl}/admin` : null;
   log("info", "admin", "Admin opened /admin in bot", { telegramId: ctx.user.telegramId });
-  await sendMessage(ctx.chatId, `🛠 <b>Admin</b>\n👥 Users: ${u}\n✅ Done: ${d} • ❌ Failed: ${f} • ⏳ Active: ${q}\n\n${url ? "Open the dashboard for full control." : "Set APP_URL to get a dashboard link."}`, url?.startsWith("https://") ? [[{ text: "🖥 Open Dashboard", url }]] : undefined);
+  await sendMessage(ctx.chatId, `<b>Admin</b>\nUsers: ${u}\nDone: ${d} • Failed: ${f} • Active: ${q}\n\n${url ? "Open the dashboard for full control." : "Set APP_URL to get a dashboard link."}`, url?.startsWith("https://") ? [[{ text: "Open Dashboard", url }]] : undefined);
 }
 
 /* ---------------------------------------------------------------- dispatch */
@@ -310,7 +310,7 @@ const COMMANDS: Record<string, (ctx: Ctx) => Promise<void>> = {
   cancel: async (c) => {
     const cancelled = await cancelUserJobs(c.user.id);
     await setUserState(c.user.id, { mode: "idle" });
-    await sendMessage(c.chatId, cancelled.length ? `🚫 Cancelled ${cancelled.length} active download(s).` : "✅ Nothing to cancel. Operation reset.", [[{ text: "🏠 Menu", callback_data: "menu:main" }]]);
+    await sendMessage(c.chatId, cancelled.length ? `Cancelled ${cancelled.length} active download(s).` : "Nothing to cancel. Operation reset.", [[{ text: "Menu", callback_data: "menu:main" }]]);
   },
 };
 
@@ -336,9 +336,9 @@ export function parseCommand(text: string): { cmd: string; args: string } | null
 }
 
 async function gate(user: User): Promise<string | null> {
-  if (user.status !== "active") return "🚫 Your account is restricted. Please contact support.";
+  if (user.status !== "active") return "Your account is restricted. Please contact support.";
   const f = await getSetting("app.features");
-  if (f.maintenance && !isAdminUser(user)) return "🛠 We're doing maintenance. Please try again soon.";
+  if (f.maintenance && !isAdminUser(user)) return "We're doing maintenance. Please try again soon.";
   return null;
 }
 
@@ -373,12 +373,12 @@ async function handlePayment(ctx: Ctx, sp: NonNullable<TgMessage["successful_pay
   switch (out.status) {
     case "activated":
       log("info", "payment", "Premium activated", { userId: ctx.user.id, paymentId: out.payment.id });
-      await sendMessage(ctx.chatId, `🎉 <b>Payment received — Premium activated!</b>\nValid until <b>${out.premiumUntil.toISOString().slice(0, 10)}</b>. Enjoy higher limits and priority processing 💎`, [[{ text: "🏠 Menu", callback_data: "menu:main" }]]);
+      await sendMessage(ctx.chatId, `<b>Payment received — Premium activated!</b>\nValid until <b>${out.premiumUntil.toISOString().slice(0, 10)}</b>. Enjoy higher limits and priority processing`, [[{ text: "Menu", callback_data: "menu:main" }]]);
       break;
     case "donation": {
       const don = await getSetting("bot.donation");
       log("info", "payment", "Donation received", { userId: ctx.user.id, paymentId: out.payment.id, amount: out.payment.amount });
-      await sendMessage(ctx.chatId, `❤️ ${escHtml(don.thankYou)}\n\nShow your name on the donor wall?`, [[{ text: "✅ Yes", callback_data: `dnp:${out.payment.id}:1` }, { text: "🙈 No", callback_data: `dnp:${out.payment.id}:0` }]]);
+      await sendMessage(ctx.chatId, `${escHtml(don.thankYou)}\n\nShow your name on the donor wall?`, [[{ text: "Yes", callback_data: `dnp:${out.payment.id}:1` }, { text: "No", callback_data: `dnp:${out.payment.id}:0` }]]);
       break;
     }
     case "duplicate":
@@ -386,7 +386,7 @@ async function handlePayment(ctx: Ctx, sp: NonNullable<TgMessage["successful_pay
       break;
     default:
       log("warn", "security", "Rejected payment", { userId: ctx.user.id, reason: out.reason });
-      await sendMessage(ctx.chatId, "⚠️ We could not verify this payment automatically. Please contact support with your receipt.");
+      await sendMessage(ctx.chatId, "We could not verify this payment automatically. Please contact support with your receipt.");
   }
 }
 
@@ -394,7 +394,7 @@ async function handleCallback(q: TgCallback) {
   if (!q.message) return void (await answerCallback(q.id));
   const user = await upsertTelegramUser(q.from);
   const ctx: Ctx = { user, chatId: q.message.chat.id, editId: q.message.message_id };
-  if (!rateLimit(`bot:${q.from.id}`, 30, 10_000).ok) return void (await answerCallback(q.id, "Slow down a little 🙂"));
+  if (!rateLimit(`bot:${q.from.id}`, 30, 10_000).ok) return void (await answerCallback(q.id, "Slow down a little"));
   const blocked = await gate(user);
   if (blocked) return void (await answerCallback(q.id, blocked, true));
 
@@ -430,7 +430,7 @@ async function handleCallback(q: TgCallback) {
       const id = Number(a);
       const del = await db.delete(favorites).where(and(eq(favorites.userId, user.id), eq(favorites.trackId, id))).returning();
       if (!del.length && (await getTrack(id))) await db.insert(favorites).values({ userId: user.id, trackId: id }).onConflictDoNothing();
-      return void (await answerCallback(q.id, del.length ? "Removed from favorites" : "⭐ Added to favorites"));
+      return void (await answerCallback(q.id, del.length ? "Removed from favorites" : "Added to favorites"));
     }
     case "buy":
       return actionInvoice(ctx, { kind: "premium", planKey: a }, q.id);
@@ -441,7 +441,7 @@ async function handleCallback(q: TgCallback) {
       const { payments } = await import("@/db/schema");
       await db.update(payments).set({ donorPublic: show_ }).where(and(eq(payments.id, Number(a)), eq(payments.userId, user.id)));
       await db.update(users).set({ showDonor: show_ }).where(eq(users.id, user.id));
-      await answerCallback(q.id, show_ ? "Thank you! Your name will be shown 💜" : "Okay, you stay anonymous");
+      await answerCallback(q.id, show_ ? "Thank you! Your name will be shown" : "Okay, you stay anonymous");
       return;
     }
     case "donor": {

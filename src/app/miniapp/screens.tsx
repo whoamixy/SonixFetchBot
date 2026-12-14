@@ -66,7 +66,7 @@ export function HomeScreen() {
           Welcome back,
         </p>
         <h1 className="text-3xl font-extrabold tracking-tight">
-          {app.me.name} {app.me.plan !== "free" && <span title="Premium member">💎</span>}
+          {app.me.name} {app.me.plan !== "free" && <Gem size={22} className="text-[var(--accent)]" aria-label="Premium member" />}
         </h1>
       </div>
 
@@ -108,10 +108,10 @@ export function HomeScreen() {
         <ErrorState message={error} onRetry={reload} />
       ) : (
         <>
-          <Section title="🔥 Popular">
+          <Section title=" Popular">
             <TrackList items={data?.popular} loading={loading} error={null} reload={reload} empty={<Empty title="Nothing popular yet" hint="Download a track and it will appear here for everyone." />} />
           </Section>
-          <Section title="⚡ Instantly available">
+          <Section title=" Instantly available">
             <TrackList items={data?.recent} loading={loading} error={null} reload={reload} empty={<Empty title="Archive is empty" hint="Tracks you download are archived so the next listener gets them instantly." />} />
           </Section>
         </>
@@ -157,7 +157,7 @@ export function SearchScreen() {
         </button>
       </form>
       {state.errors.length > 0 && (
-        <p className="mb-2 rounded-xl px-3 py-2 text-xs" style={{ background: "color-mix(in srgb, #f59e0b 15%, transparent)", color: "#f59e0b" }}>
+        <p className="mb-2 rounded-xl px-3 py-2 text-xs" style={{ background: "color-mix(in srgb, #f5b942 15%, transparent)", color: "#f5b942" }}>
           Some sources are unavailable right now ({state.errors.join(", ")}). Showing the rest.
         </p>
       )}
@@ -210,7 +210,7 @@ export function TrackScreen({ id }: { id: number }) {
           <Badge>{fmtDuration(t.durationSec)}</Badge>
           <Badge>{t.provider}</Badge>
           {t.sourceQuality && <Badge>{t.sourceQuality}</Badge>}
-          {t.archived && <Badge tone="ok">⚡ in archive{t.fileBitrate ? ` • ${t.fileBitrate} kbps` : ""}</Badge>}
+          {t.archived && <Badge tone="ok"> in archive{t.fileBitrate ? ` • ${t.fileBitrate} kbps` : ""}</Badge>}
         </div>
       </div>
 
@@ -232,7 +232,7 @@ export function TrackScreen({ id }: { id: number }) {
             }
           }}
         >
-          <Heart size={18} fill={isFav ? "currentColor" : "none"} color={isFav ? "#ec4899" : "currentColor"} /> {isFav ? "Saved" : "Favorite"}
+          <Heart size={18} fill={isFav ? "currentColor" : "none"} color={isFav ? "#7c5cff" : "currentColor"} /> {isFav ? "Saved" : "Favorite"}
         </button>
       </div>
 
@@ -527,7 +527,7 @@ export function SettingsScreen() {
         {opts.map((o) => (
           <button key={o.v} role="radio" aria-checked={app.me.quality === o.v} className="flex w-full items-center justify-between px-4 py-3.5 text-left" onClick={() => save({ quality: o.v })}>
             <span>{o.label}</span>
-            {app.me.quality === o.v ? <Check size={18} color="#8b5cf6" /> : app.me.plan === "free" && o.v === "320" ? <Badge tone="premium"><Lock size={10} /> Premium</Badge> : null}
+            {app.me.quality === o.v ? <Check size={18} color="#7c5cff" /> : app.me.plan === "free" && o.v === "320" ? <Badge tone="premium"><Lock size={10} /> Premium</Badge> : null}
           </button>
         ))}
       </div>
@@ -585,14 +585,14 @@ export function PremiumScreen() {
         {app.config.plans.map((p) => {
           const current = app.me.plan === p.key || (p.key === "free" && app.me.plan === "free");
           return (
-            <div key={p.key} className="card p-4" style={p.priceStars > 0 ? { borderColor: "#8b5cf6" } : undefined}>
+            <div key={p.key} className="card p-4" style={p.priceStars > 0 ? { borderColor: "#7c5cff" } : undefined}>
               <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-lg font-bold">{p.priceStars > 0 && <Sparkles size={16} color="#ec4899" />} {p.name}</h3>
+                <h3 className="flex items-center gap-2 text-lg font-bold">{p.priceStars > 0 && <Sparkles size={16} color="#7c5cff" />} {p.name}</h3>
                 {current && <Badge tone="ok">Current</Badge>}
               </div>
               <p className="text-sm" style={{ color: "var(--hint)" }}>{p.description}</p>
               <ul className="mt-3 space-y-1.5 text-sm">
-                {p.features.map((f) => <li key={f} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0" color="#22c55e" />{f}</li>)}
+                {p.features.map((f) => <li key={f} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0" color="#a3e635" />{f}</li>)}
               </ul>
               {p.priceStars > 0 && (
                 <button className="btn btn-primary mt-4 w-full" disabled={!canPay || busy !== null} onClick={() => pay(p.key, { kind: "premium", plan: p.key })}>
@@ -605,7 +605,7 @@ export function PremiumScreen() {
       </div>
       {!canPay && <p className="mt-3 text-xs" style={{ color: "var(--hint)" }}>Payments with Telegram Stars are available when you open this app inside Telegram.</p>}
 
-      <Section title="❤️ Donate">
+      <Section title=" Donate">
         {!app.config.donation.enabled ? (
           <p className="text-sm" style={{ color: "var(--hint)" }}>Donations are currently disabled.</p>
         ) : (
@@ -614,7 +614,7 @@ export function PremiumScreen() {
             <div className="grid grid-cols-3 gap-2">
               {app.config.donation.amounts.map((a) => (
                 <button key={a} className="chip !rounded-2xl !py-3 text-center font-semibold" disabled={!canPay || busy !== null} onClick={() => pay(`d${a}`, { kind: "donation", amount: a })}>
-                  {busy === `d${a}` ? <Spinner /> : `⭐ ${a}`}
+                  {busy === `d${a}` ? <Spinner /> : `Stars ${a}`}
                 </button>
               ))}
             </div>
@@ -641,7 +641,7 @@ export function ProfileScreen() {
     <div>
       <div className="flex flex-col items-center pt-4">
         <div className="grad grid h-24 w-24 place-items-center rounded-full text-4xl font-bold text-white">{app.me.name.slice(0, 1).toUpperCase()}</div>
-        <h1 className="mt-3 text-2xl font-extrabold">{app.me.name} {app.me.plan !== "free" && "💎"}</h1>
+        <h1 className="mt-3 text-2xl font-extrabold">{app.me.name} {app.me.plan !== "free" && ""}</h1>
         <p className="text-sm" style={{ color: "var(--hint)" }}>{app.me.username ? `@${app.me.username}` : app.me.isGuest ? "Guest session" : ""}</p>
         <div className="mt-2 flex gap-2"><Badge tone={app.me.plan === "free" ? "neutral" : "premium"}>{app.me.planName}</Badge>{app.me.status !== "active" && <Badge tone="warn">Restricted</Badge>}</div>
       </div>

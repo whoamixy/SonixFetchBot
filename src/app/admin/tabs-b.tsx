@@ -24,11 +24,11 @@ function SettingsForm({ k, value, can, onSaved }: { k: string; value: any; can: 
   const [msg, setMsg] = useState("");
   const g = GROUPS[k];
   const save = async () => {
-    try { await adm(`settings/${k}`, { method: "PUT", body: form }); setMsg("Saved ✓"); onSaved(); } catch (e: any) { setMsg(`Error: ${e.message}`); }
+    try { await adm(`settings/${k}`, { method: "PUT", body: form }); setMsg("Saved"); onSaved(); } catch (e: any) { setMsg(`Error: ${e.message}`); }
   };
   return (
-    <Card title={g.title} right={msg && <span className="text-xs text-slate-400">{msg}</span>}>
-      {g.hint && <p className="mb-3 text-xs text-slate-500">{g.hint}</p>}
+    <Card title={g.title} right={msg && <span className="text-xs text-mute">{msg}</span>}>
+      {g.hint && <p className="mb-3 text-xs text-mute">{g.hint}</p>}
       <div className="grid gap-3 md:grid-cols-2">
         {Object.entries(form).map(([f, val]) => {
           const set = (x: any) => setForm((s: any) => ({ ...s, [f]: x }));
@@ -58,7 +58,7 @@ function PlanEditor({ plan, can, onSaved }: { plan: any; can: boolean; onSaved: 
   const [msg, setMsg] = useState("");
   const num = (k: string, label: string, hint?: string) => <Field label={label} hint={hint}><input className={inputCls} type="number" value={f[k]} disabled={!can || (plan.key === "free" && k === "priceStars")} onChange={(e) => setF({ ...f, [k]: Number(e.target.value) })} /></Field>;
   return (
-    <Card title={`Plan: ${plan.key}`} right={<span className="text-xs text-slate-400">{msg}</span>}>
+    <Card title={`Plan: ${plan.key}`} right={<span className="text-xs text-mute">{msg}</span>}>
       <div className="grid gap-3 md:grid-cols-3">
         <Field label="Name"><input className={inputCls} value={f.name} disabled={!can} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <div className="md:col-span-2"><Field label="Description"><input className={inputCls} value={f.description} disabled={!can} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field></div>
@@ -72,7 +72,7 @@ function PlanEditor({ plan, can, onSaved }: { plan: any; can: boolean; onSaved: 
         <label className="flex items-center gap-2 pt-6 text-sm"><input type="checkbox" className="h-4 w-4" checked={f.active} disabled={!can} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active</label>
         <div className="md:col-span-3"><Field label="Feature bullets (one per line)"><textarea className={inputCls} rows={4} value={f.features} disabled={!can} onChange={(e) => setF({ ...f, features: e.target.value })} /></Field></div>
       </div>
-      {can && <div className="mt-4"><Btn tone="primary" onClick={async () => { try { await adm(`plans/${plan.key}`, { method: "PUT", body: { ...f, features: f.features.split("\n").map((s: string) => s.trim()).filter(Boolean) } }); setMsg("Saved ✓"); onSaved(); } catch (e: any) { setMsg(`Error: ${e.message}`); } }}>Save plan</Btn></div>}
+      {can && <div className="mt-4"><Btn tone="primary" onClick={async () => { try { await adm(`plans/${plan.key}`, { method: "PUT", body: { ...f, features: f.features.split("\n").map((s: string) => s.trim()).filter(Boolean) } }); setMsg("Saved"); onSaved(); } catch (e: any) { setMsg(`Error: ${e.message}`); } }}>Save plan</Btn></div>}
     </Card>
   );
 }
@@ -92,8 +92,8 @@ export function Subscriptions({ can }: { can: Can }) {
                 <Td className="text-xs">{fmtDate(p.paidAt ?? p.createdAt)}</Td>
                 <Td>{firstName ?? username ?? p.userId}</Td>
                 <Td>{p.kind}{p.planKey ? ` · ${p.planKey}` : ""}{p.donorPublic ? " · public donor" : ""}</Td>
-                <Td>⭐ {p.amount}</Td>
-                <Td className="font-mono text-[10px] text-slate-500">{p.chargeId ? p.chargeId.slice(0, 16) + "…" : "–"}</Td>
+                <Td>Stars {p.amount}</Td>
+                <Td className="font-mono text-[10px] text-mute">{p.chargeId ? p.chargeId.slice(0, 16) + "…" : "–"}</Td>
                 <Td><Pill tone={statusTone(p.status)}>{p.status}</Pill></Td>
                 <Td>{can("refund") && p.status === "paid" && <Btn small tone="danger" onClick={async () => { if (!confirm("Refund this payment via Telegram? Premium time is rolled back.")) return; try { await adm(`payments/${p.id}/refund`, { method: "POST", body: {} }); } catch (e: any) { alert(e.message); } void pay.reload(); }}>Refund</Btn>}</Td>
               </tr>
@@ -120,19 +120,19 @@ export function Broadcast({ can }: { can: Can }) {
         <Card title="New announcement">
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-3">
-              <Field label="Message (Telegram HTML)"><textarea className={inputCls} rows={6} maxLength={3500} value={text} onChange={(e) => setText(e.target.value)} placeholder="📢 <b>New feature!</b> …" /></Field>
+              <Field label="Message (Telegram HTML)"><textarea className={inputCls} rows={6} maxLength={3500} value={text} onChange={(e) => setText(e.target.value)} placeholder=" <b>New feature!</b> …" /></Field>
               <Field label="Audience"><select className={inputCls} value={audience} onChange={(e) => setAudience(e.target.value)}><option value="all">All users</option><option value="premium">Premium users</option><option value="free">Free users</option><option value="active">Active in last 30 days</option></select></Field>
               <Field label="Preview recipient (Telegram ID)" hint="Defaults to the first ADMIN_TELEGRAM_IDS entry"><input className={inputCls} value={tgId} onChange={(e) => setTgId(e.target.value)} inputMode="numeric" /></Field>
               <div className="flex flex-wrap gap-2">
                 <Btn disabled={text.length < 2} onClick={() => run(() => adm("broadcasts/preview", { body: { text, telegramId: tgId ? Number(tgId) : undefined } }), "Preview sent to Telegram")}>Send preview</Btn>
                 <Btn tone="primary" disabled={text.length < 2} onClick={() => run(async () => { await adm("broadcasts", { body: { text, audience } }); setText(""); }, "Draft created — start it below")}>Save as draft</Btn>
               </div>
-              {msg && <p className="text-xs text-slate-400" role="status">{msg}</p>}
+              {msg && <p className="text-xs text-mute" role="status">{msg}</p>}
             </div>
             <div>
-              <p className="mb-1 text-xs font-medium text-slate-400">Preview (rendered as plain text; Telegram will render formatting)</p>
-              <div className="min-h-[140px] whitespace-pre-wrap break-words rounded-2xl bg-slate-950 p-4 text-sm text-slate-200">{text.replace(/<[^>]+>/g, "") || "Your message preview…"}</div>
-              <p className="mt-2 text-xs text-slate-500">Delivery is throttled to ~25 messages/second and automatically honours Telegram rate-limit responses. Users who blocked the bot are skipped and flagged.</p>
+              <p className="mb-1 text-xs font-medium text-mute">Preview (rendered as plain text; Telegram will render formatting)</p>
+              <div className="min-h-[140px] whitespace-pre-wrap break-words rounded-2xl bg-bg p-4 text-sm text-ink">{text.replace(/<[^>]+>/g, "") || "Your message preview…"}</div>
+              <p className="mt-2 text-xs text-mute">Delivery is throttled to ~25 messages/second and automatically honours Telegram rate-limit responses. Users who blocked the bot are skipped and flagged.</p>
             </div>
           </div>
         </Card>
@@ -142,11 +142,11 @@ export function Broadcast({ can }: { can: Can }) {
           <Table head={["Created", "Audience", "Message", "Status", "Delivery", ""]} empty="No broadcasts yet">
             {data.items.map((b: any) => (
               <tr key={b.id}>
-                <Td className="text-xs">{fmtDate(b.createdAt)}<div className="text-slate-500">{b.createdBy}</div></Td>
+                <Td className="text-xs">{fmtDate(b.createdAt)}<div className="text-mute">{b.createdBy}</div></Td>
                 <Td>{b.audience}</Td>
                 <Td className="max-w-[260px] truncate">{b.text.replace(/<[^>]+>/g, "")}</Td>
                 <Td><Pill tone={statusTone(b.status)}>{b.status}</Pill></Td>
-                <Td className="text-xs">{b.total ? `${b.sent + b.failed + b.blocked}/${b.total}` : "–"} · ✅ {b.sent} · ❌ {b.failed} · 🚫 {b.blocked}</Td>
+                <Td className="text-xs">{b.total ? `${b.sent + b.failed + b.blocked}/${b.total} delivered` : "–"} · sent {b.sent} · failed {b.failed} · blocked {b.blocked}</Td>
                 <Td>{can("broadcast") && <div className="flex gap-1">{b.status === "draft" && <Btn small tone="primary" onClick={() => confirm("Send this announcement to the selected audience now?") && run(() => adm(`broadcasts/${b.id}/start`, { method: "POST", body: {} }), "Broadcast started")}>Send</Btn>}{["draft", "sending"].includes(b.status) && <Btn small onClick={() => run(() => adm(`broadcasts/${b.id}/cancel`, { method: "POST", body: {} }), "Cancelled")}>Cancel</Btn>}</div>}</Td>
               </tr>
             ))}
@@ -181,7 +181,7 @@ export function Logs() {
               <Td><Pill tone={l.level === "error" ? "red" : l.level === "warn" ? "amber" : "slate"}>{l.level}</Pill></Td>
               <Td>{l.category}</Td>
               <Td>{l.message}</Td>
-              <Td className="max-w-[300px] truncate font-mono text-[11px] text-slate-500" >{l.meta ? JSON.stringify(l.meta) : ""}</Td>
+              <Td className="max-w-[300px] truncate font-mono text-[11px] text-mute" >{l.meta ? JSON.stringify(l.meta) : ""}</Td>
             </tr>
           ))}
         </Table>
@@ -204,10 +204,10 @@ export function System({ can }: { can: Can }) {
   const check = (ok: boolean, label: string, fix: string) => <li key={label} className="flex items-start justify-between gap-3 py-2"><span>{label}</span>{ok ? <Pill tone="green">configured</Pill> : <Pill tone="amber">{fix}</Pill>}</li>;
   return (
     <div className="space-y-4">
-      {msg && <div className="rounded-lg bg-slate-800 px-3 py-2 text-sm" role="status">{msg}</div>}
+      {msg && <div className="rounded-lg bg-surface2 px-3 py-2 text-sm" role="status">{msg}</div>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Configuration (values are never shown)">
-          <ul className="divide-y divide-slate-800 text-sm">
+          <ul className="divide-y divide-[rgba(255,255,255,0.06)] text-sm">
             {check(c.telegramBotToken, "TELEGRAM_BOT_TOKEN", "missing")}
             {check(c.telegramWebhookSecret, "TELEGRAM_WEBHOOK_SECRET", "missing")}
             {check(!!c.appUrl, `APP_URL ${c.appUrl ?? ""}`, "missing")}
@@ -216,19 +216,19 @@ export function System({ can }: { can: Can }) {
             {check(c.jamendoClientId, "JAMENDO_CLIENT_ID", "optional")}
             {check(data.ffmpeg, "ffmpeg (quality conversion)", "not installed")}
           </ul>
-          <p className="mt-3 text-xs text-slate-500">Storage: {c.storageDir} · Worker: {c.workerEnabled ? `enabled (concurrency ${c.workerConcurrency})` : "disabled in this process"} · Env: {c.nodeEnv}</p>
+          <p className="mt-3 text-xs text-mute">Storage: {c.storageDir} · Worker: {c.workerEnabled ? `enabled (concurrency ${c.workerConcurrency})` : "disabled in this process"} · Env: {c.nodeEnv}</p>
         </Card>
         <Card title="Telegram bot & webhook">
           <div className="space-y-2 text-sm">
             <p>Bot: {data.bot ? (data.bot.error ? <Pill tone="red">{data.bot.error}</Pill> : <Pill tone="green">@{data.bot.username}</Pill>) : <Pill tone="amber">no token</Pill>}</p>
-            <p>Webhook URL: <span className="break-all text-slate-300">{data.webhook?.url || "not set"}</span></p>
-            {data.webhook && !data.webhook.error && <p>Pending updates: {data.webhook.pending}{data.webhook.lastError && <span className="text-rose-300"> · last error: {data.webhook.lastError}</span>}</p>}
-            <p className="text-xs text-slate-500">Target: {data.webhookTarget ?? "set APP_URL first"}</p>
+            <p>Webhook URL: <span className="break-all text-ink">{data.webhook?.url || "not set"}</span></p>
+            {data.webhook && !data.webhook.error && <p>Pending updates: {data.webhook.pending}{data.webhook.lastError && <span className="text-bad"> · last error: {data.webhook.lastError}</span>}</p>}
+            <p className="text-xs text-mute">Target: {data.webhookTarget ?? "set APP_URL first"}</p>
           </div>
-          {can("superadmin") && <div className="mt-4 flex flex-wrap gap-2"><Btn tone="primary" onClick={() => run(() => adm("system/webhook", { body: { action: "set" } }), "Webhook and commands configured ✓")}>Set webhook</Btn><Btn onClick={() => run(() => adm("system/webhook", { body: { action: "delete" } }), "Webhook removed")}>Remove webhook</Btn></div>}
+          {can("superadmin") && <div className="mt-4 flex flex-wrap gap-2"><Btn tone="primary" onClick={() => run(() => adm("system/webhook", { body: { action: "set" } }), "Webhook and commands configured ")}>Set webhook</Btn><Btn onClick={() => run(() => adm("system/webhook", { body: { action: "delete" } }), "Webhook removed")}>Remove webhook</Btn></div>}
         </Card>
         <Card title="Background workers">
-          {data.workers.length ? data.workers.map((w: any) => <p key={w.instance} className="py-1 text-sm">Worker <b>{w.instance}</b> — <Pill tone={w.alive ? "green" : "red"}>{w.alive ? "alive" : "stale"}</Pill> · {w.processed} processed · last seen {fmtDate(w.lastSeen)}</p>) : <p className="text-sm text-amber-300">No worker heartbeat. Downloads will stay queued. Check WORKER_ENABLED and the worker service logs.</p>}
+          {data.workers.length ? data.workers.map((w: any) => <p key={w.instance} className="py-1 text-sm">Worker <b>{w.instance}</b> — <Pill tone={w.alive ? "green" : "red"}>{w.alive ? "alive" : "stale"}</Pill> · {w.processed} processed · last seen {fmtDate(w.lastSeen)}</p>) : <p className="text-sm text-amber">No worker heartbeat. Downloads will stay queued. Check WORKER_ENABLED and the worker service logs.</p>}
           {can("write") && <div className="mt-4"><Btn onClick={() => run(() => adm("system/cleanup", { body: {} }), "Cleanup finished")}>Run cleanup now</Btn></div>}
         </Card>
         {can("superadmin") && (

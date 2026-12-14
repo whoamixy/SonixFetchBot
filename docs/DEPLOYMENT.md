@@ -32,7 +32,7 @@ You only need a phone browser, a GitHub account and the Telegram app.
 1. Open `https://<your-domain>/admin`, sign in.
 2. **System → Set webhook** (needs `APP_URL`, bot token and webhook secret). The page shows bot name and any webhook errors.
 3. In @BotFather set the bot's Menu Button / Mini App URL to `https://<your-domain>/miniapp`.
-4. Send `/start` to your bot. 🎉
+4. Send `/start` to your bot.
 
 ## D. Services layout
 | Service | Needed? | Notes |

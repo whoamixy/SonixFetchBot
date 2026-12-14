@@ -342,7 +342,7 @@ export const miniRoutes: RouteDef<Auth>[] = [
       const admins = cfg().adminTelegramIds;
       if (!admins.length || !cfg().botToken) throw new ApiError(503, "Support inbox is not configured. Use the support link instead.", "not_configured");
       const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      await Promise.allSettled(admins.map((id) => sendMessage(id, `📩 <b>Support message</b> from ${esc(u.firstName ?? "user")} (@${esc(u.username ?? "-")}, id ${u.telegramId}):\n\n${esc(msg)}`)));
+      await Promise.allSettled(admins.map((id) => sendMessage(id, `<b>Support message</b> from ${esc(u.firstName ?? "user")} (@${esc(u.username ?? "-")}, id ${u.telegramId}):\n\n${esc(msg)}`)));
       return { ok: true };
     },
   },
