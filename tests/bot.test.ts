@@ -47,7 +47,7 @@ describe("commands", () => {
     expect(m.text).toContain("Welcome");
     expect(m.text).toContain("Tester");
     const b = buttons(m);
-    for (const k of ["menu:search", "menu:popular", "menu:recent", "menu:library", "menu:quality", "menu:premium", "menu:donate", "menu:settings", "menu:help", "menu:about"]) expect(b).toContain(k);
+    for (const k of ["v1:menu:search", "v1:menu:popular", "v1:menu:recent", "v1:menu:library", "v1:menu:quality", "v1:menu:premium", "v1:menu:donate", "v1:menu:settings", "v1:menu:help", "v1:menu:about"]) expect(b).toContain(k);
   });
 
   it.each(["help", "about", "privacy", "terms", "quality", "settings", "premium", "donate", "menu"])("/%s responds", async (cmd) => {
@@ -103,37 +103,37 @@ describe("search → track → download flow", () => {
     const results = lastText()!;
     expect(results.text).toContain("Moonlight");
     expect(results.text).toContain("Luna");
-    expect(results.text).toContain("Night");
     expect(results.text).toContain("3:05");
-    expect(results.text).toContain("MP3 (VBR)");
-    expect(buttons(results)).toContain(`trk:${t.id}`);
+    expect(buttons(results)).toContain(`v1:trk:${t.id}`);
 
-    await handleUpdate(cb(2010, `trk:${t.id}`));
+    await handleUpdate(cb(2010, `v1:trk:${t.id}`));
     const view = lastText()!;
     const vb = buttons(view);
-    expect(vb).toContain(`dl:${t.id}:original`);
+    expect(vb).toContain(`v1:dl:${t.id}:original`);
     expect(view.text ?? view.caption).toContain("CC BY 4.0");
+    expect(view.text ?? view.caption).toContain("MP3 (VBR)");
+    expect(view.text ?? view.caption).toContain("Night");
 
-    await handleUpdate(cb(2010, `trk:${locked.id}`));
+    await handleUpdate(cb(2010, `v1:trk:${locked.id}`));
     const lv = lastText()!;
-    expect(buttons(lv).some((b: string) => String(b).startsWith("dl:"))).toBe(false);
+    expect(buttons(lv).some((b: string) => String(b).startsWith("v1:dl:"))).toBe(false);
     expect(lv.text ?? lv.caption).toContain("not permitted");
 
-    await handleUpdate(cb(2010, `dl:${t.id}:original`));
+    await handleUpdate(cb(2010, `v1:dl:${t.id}:original`));
     const [job] = await db.select().from(downloads);
     expect(job.status).toBe("queued");
     expect(job.source).toBe("bot");
     expect(job.chatId).toBe(2010);
     expect(job.statusMessageId).toBeTruthy();
-    expect(buttons(lastText()!)).toContain(`cx:${job.id}`);
+    expect(buttons(lastText()!)).toContain(`v1:cx:${job.id}`);
 
-    await handleUpdate(cb(2010, `cx:${job.id}`));
+    await handleUpdate(cb(2010, `v1:cx:${job.id}`));
     expect((await db.select().from(downloads).where(eq(downloads.id, job.id)))[0].status).toBe("cancelled");
   });
 
   it("refuses to queue non-downloadable tracks even if the callback is forged", async () => {
     const locked = await upsertProviderTrack({ provider: "fake", externalId: "9", title: "Locked", artist: "X", downloadable: false });
-    await handleUpdate(cb(2011, `dl:${locked.id}:original`));
+    await handleUpdate(cb(2011, `v1:dl:${locked.id}:original`));
     expect(await db.select().from(downloads)).toHaveLength(0);
     expect(lastText()!.text).toContain("not available for download");
   });
@@ -142,9 +142,9 @@ describe("search → track → download flow", () => {
     const t = await upsertProviderTrack({ provider: "fake", externalId: "3", title: "T", artist: "A", downloadable: true });
     await handleUpdate(msg(2012, "/start"));
     await db.update(users).set({ customDailyLimit: 0 }).where(eq(users.telegramId, 2012));
-    await handleUpdate(cb(2012, `dl:${t.id}:original`));
+    await handleUpdate(cb(2012, `v1:dl:${t.id}:original`));
     expect(lastText()!.text).toContain("Daily download limit");
-    expect(buttons(lastText()!)).toContain("menu:premium");
+    expect(buttons(lastText()!)).toContain("v1:menu:premium");
   });
 
   it("no results → friendly message", async () => {
@@ -153,17 +153,17 @@ describe("search → track → download flow", () => {
   });
 
   it("quality selection is validated", async () => {
-    await handleUpdate(cb(2014, "q:192"));
+    await handleUpdate(cb(2014, "v1:q:192"));
     expect((await db.select().from(users).where(eq(users.telegramId, 2014)))[0].quality).toBe("192");
-    await handleUpdate(cb(2014, "q:9999"));
+    await handleUpdate(cb(2014, "v1:q:9999"));
     expect((await db.select().from(users).where(eq(users.telegramId, 2014)))[0].quality).toBe("192");
   });
 
   it("favorites toggle", async () => {
     const t = await upsertProviderTrack({ provider: "fake", externalId: "f", title: "F", artist: "A", downloadable: true });
-    await handleUpdate(cb(2015, `fav:${t.id}`));
+    await handleUpdate(cb(2015, `v1:fav:${t.id}`));
     expect(tg.find("answerCallbackQuery").at(-1)!.body.text).toContain("Added");
-    await handleUpdate(cb(2015, `fav:${t.id}`));
+    await handleUpdate(cb(2015, `v1:fav:${t.id}`));
     expect(tg.find("answerCallbackQuery").at(-1)!.body.text).toContain("Removed");
   });
 });
@@ -181,7 +181,7 @@ describe("premium, donations and Telegram Stars", () => {
   });
 
   it("sends a Stars invoice and activates Premium only after verified payment", async () => {
-    const inv = await invoiceFor(3001, "buy:premium");
+    const inv = await invoiceFor(3001, "v1:buy:premium");
     expect(inv.currency).toBe("XTR");
     expect(inv.prices[0].amount).toBe(250);
     expect(inv.provider_token).toBe("");
@@ -199,7 +199,7 @@ describe("premium, donations and Telegram Stars", () => {
   });
 
   it("duplicate payment notifications never extend Premium twice", async () => {
-    const inv = await invoiceFor(3002, "buy:premium");
+    const inv = await invoiceFor(3002, "v1:buy:premium");
     await handleUpdate(paid(3002, inv, "charge-dup"));
     const until1 = (await db.select().from(users).where(eq(users.telegramId, 3002)))[0].premiumUntil!;
     await handleUpdate(paid(3002, inv, "charge-dup"));
@@ -208,7 +208,7 @@ describe("premium, donations and Telegram Stars", () => {
   });
 
   it("rejects wrong amounts, foreign invoices and forged payloads", async () => {
-    const inv = await invoiceFor(3003, "buy:premium");
+    const inv = await invoiceFor(3003, "v1:buy:premium");
     await handleUpdate(pre(3003, inv, { total_amount: 1 }));
     expect(tg.find("answerPreCheckoutQuery").at(-1)!.body.ok).toBe(false);
     await handleUpdate(pre(3004, inv)); // other user
@@ -224,28 +224,28 @@ describe("premium, donations and Telegram Stars", () => {
   });
 
   it("donations: only configured amounts, recorded and optionally public", async () => {
-    await handleUpdate(cb(3005, "don:7")); // not a configured amount
+    await handleUpdate(cb(3005, "v1:don:7")); // not a configured amount
     expect(tg.find("sendInvoice")).toHaveLength(0);
-    const inv = await invoiceFor(3005, "don:50");
+    const inv = await invoiceFor(3005, "v1:don:50");
     expect(inv.prices[0].amount).toBe(50);
     await handleUpdate(paid(3005, inv, "charge-don"));
     expect(lastText()!.text).toContain("Thank you");
     const { payments } = await import("@/db/schema");
     const [p] = await db.select().from(payments);
     expect(p).toMatchObject({ kind: "donation", status: "paid", amount: 50 });
-    await handleUpdate(cb(3005, `dnp:${p.id}:1`));
+    await handleUpdate(cb(3005, `v1:dnp:${p.id}:1`));
     expect((await db.select().from(payments))[0].donorPublic).toBe(true);
   });
 
   it("applySuccessfulPayment is idempotent under concurrency", async () => {
-    const inv = await invoiceFor(3006, "buy:premium");
+    const inv = await invoiceFor(3006, "v1:buy:premium");
     const sp = { currency: "XTR", total_amount: 250, invoice_payload: inv.payload, telegram_payment_charge_id: "charge-race" };
     const results = await Promise.all([applySuccessfulPayment(sp, 3006), applySuccessfulPayment(sp, 3006), applySuccessfulPayment(sp, 3006)]);
     expect(results.filter((r) => r.status === "activated")).toHaveLength(1);
   });
 
   it("refund rolls back premium", async () => {
-    const inv = await invoiceFor(3007, "buy:premium");
+    const inv = await invoiceFor(3007, "v1:buy:premium");
     await handleUpdate(paid(3007, inv, "charge-refund"));
     const { payments } = await import("@/db/schema");
     const [p] = await db.select().from(payments);
@@ -269,8 +269,8 @@ describe("branding is admin-configurable", () => {
     await handleUpdate(msg(4001, "/start"));
     const m = tg.find("sendMessage")[0].body;
     expect(m.text).toBe("Hi Tester from AcmeTunes!");
-    expect(buttons(m)).toEqual(expect.arrayContaining(["menu:search", "menu:help"]));
-    expect(buttons(m)).not.toContain("menu:donate");
+    expect(buttons(m)).toEqual(expect.arrayContaining(["v1:menu:search", "v1:menu:help"]));
+    expect(buttons(m)).not.toContain("v1:menu:donate");
     expect(JSON.stringify(m.reply_markup)).toContain("Find songs");
   });
 });

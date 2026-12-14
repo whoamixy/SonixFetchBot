@@ -13,7 +13,7 @@ export const DEFAULTS = {
   },
   "bot.texts": {
     welcome:
-      "👋 <b>Hi {name}!</b> Welcome to <b>{brand}</b>.\n\n🎵 Find and download <b>open-licensed music</b> — public-domain, Creative Commons or otherwise openly licensed.\n\n⁉️ <b>How It Works</b>\n• <b>Search:</b> Send a song title, artist or album — or tap Search below.\n• <b>Search Command:</b> Use /search your query to find tracks quickly.\n• <b>Pick &amp; Download:</b> Choose a track, pick a quality and download it.\n\n⚡ Fast, easy and legal.\n\n❓ <b>Need Help?</b> Check the buttons below or tap Help for a quick guide.",
+      "👋 <b>Hi {name}!</b> Welcome to <b>{brand}</b> 🎧\n\n🎵 Find and download <b>open-licensed music</b> — public-domain, Creative Commons or otherwise openly licensed.\n\n❗ <b>How It Works</b>\n• <b>Search:</b> Send a song title, artist or album — or tap Search below.\n• <b>Pick &amp; Download:</b> Choose a track, pick a quality and download it.\n\n⚡ <b>Fast</b>\n<i>Licensed downloads, delivered in seconds.</i>\n\n❓ <b>Need Help?</b> 👇\n<i>Check the buttons below or tap Help for a quick guide.</i>",
     help:
       "🔧 <b>How to Use the Bot</b>\n\n🔎 <b>Search for Music</b>\nSend a song title, artist or album you want to download — or tap Search below.\n\n🎧 <b>Choose Quality</b>\nAfter picking a track, choose Original or MP3 320/192/128 kbps. The bot never up-scales a low-quality source.\n\n💎 <b>Premium</b>\nCheck /premium for higher daily limits, bigger files and priority processing.\n\n⚙️ <b>Other Commands</b>\n/quality — change audio quality\n/premium — Premium plans\n/settings — your plan &amp; limits\n/cancel — stop active downloads\n/help — this message\n/terms and /privacy — policies\n\nOnly tracks whose license allows downloading are offered.",
     about:
@@ -42,9 +42,13 @@ export const DEFAULTS = {
     menu: "🏠 Menu",
   },
   "bot.menu": {
-    items: ["search", "quality", "premium", "help", "donate", "settings", "about"] as string[],
+    items: ["search", "popular", "recent", "library", "quality", "premium", "donate", "settings", "help", "about"] as string[],
   },
   "bot.announcement": { enabled: false, text: "" },
+  /** Italic "Last updated" line on the /privacy screen (ISO date, admin-editable). */
+  "privacy.updatedAt": {
+    value: "2026-12-14",
+  },
   "bot.notifications": { premiumExpiryReminder: true, welcomeOnStart: true },
   "bot.donation": { enabled: true, amounts: [25, 50, 100, 250, 500] as number[], thankYou: "Thank you for supporting us!" },
   "app.features": { allowWebGuest: true, maintenance: false, resultLimit: 15, downloadsEnabled: true, fallbackEnabled: true },

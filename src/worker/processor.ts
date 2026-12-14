@@ -55,6 +55,7 @@ export async function downloadToFile(
   dest: string,
   opts: { maxBytes: number; signal?: AbortSignal; stallMs: number; totalMs: number; onProgress?: (received: number, total: number | null) => void },
 ): Promise<number> {
+  guardUrl(url);
   const stall = new AbortController();
   const signals = [stall.signal, AbortSignal.timeout(opts.totalMs)];
   if (opts.signal) signals.push(opts.signal);
@@ -188,21 +189,21 @@ export async function sendTrackToChat(track: Track, chatId: number, d: Deliverab
 
 /* -------------------------------------------------------------- job runner */
 
-const STAGE_TEXT: Record<string, string> = {
-  queued: "Queued",
-  starting: "Starting",
-  authorizing: "Verifying source authorization",
-  downloading: "Downloading",
-  validating: "Validating audio",
-  tagging: "Tagging & archiving",
-  cached: "Found in archive",
-  converting: "Converting",
-  uploading: "Sending to Telegram",
-  retrying: "Temporary problem, retrying",
+export const STAGE_TEXT: Record<string, string> = {
+  queued: "⏳ Queued",
+  starting: "🚀 Starting",
+  authorizing: "🔒 Verifying authorization",
+  downloading: "⬇️ Downloading",
+  validating: "🔎 Validating",
+  tagging: "🏷️ Tagging & archiving",
+  cached: "📀 Found in archive",
+  converting: "🎵 Converting",
+  uploading: "📤 Sending to Telegram",
+  retrying: "⚠️ Temporary problem — retrying",
 };
 
 function statusKeyboard(jobId: number): Keyboard {
-  return [[{ text: "Cancel", callback_data: `cx:${jobId}` }]];
+  return [[{ text: "❌ Cancel", callback_data: `v1:cx:${jobId}` }]];
 }
 
 export function describeError(e: unknown): string {
@@ -258,8 +259,9 @@ export async function processJob(job: Download): Promise<void> {
     if (!features.downloadsEnabled) throw new PermanentError("Downloads are currently disabled. Please try again later.");
     const plan = await getUserPlan(user);
     // Quota re-check at the worker boundary (the queue gate is the primary check; defence in depth).
-    const usedToday = await downloadsToday(user.id);
-    const active = await activeJobs(user.id);
+    const usedToday = await downloadsToday(user.id, job.id);
+    // The current job is already in 'processing' — exclude it or a 1-concurrency free plan could never run.
+    const active = await activeJobs(user.id, job.id);
     const verdict = checkDownloadAllowed({
       userStatus: user.status,
       dailyLimit: dailyLimitFor(user, plan),
@@ -385,7 +387,7 @@ export async function processJob(job: Download): Promise<void> {
     if (done) {
       await db.update(tracks).set({ downloadCount: sql`${tracks.downloadCount} + 1`, lastAccessedAt: new Date() }).where(eq(tracks.id, track.id));
       if (job.chatId && job.statusMessageId) {
-        await editMessage(job.chatId, job.statusMessageId, `<b>${escHtml(track.title)}</b> — ${escHtml(track.artist)}\n${escHtml(d.label)} • ${formatBytes(d.size)}`, [[{ text: "Menu", callback_data: "menu:main" }]]).catch(() => undefined);
+        await editMessage(job.chatId, job.statusMessageId, `✅ <b>${escHtml(track.title)}</b> — ${escHtml(track.artist)}\n${escHtml(d.label)} • ${formatBytes(d.size)}`, [[{ text: "Menu", callback_data: "v1:menu:main" }]]).catch(() => undefined);
       }
       log("info", "download", "Download completed", { jobId: job.id, trackId: track.id, bytes: d.size, quality: d.label });
     }
@@ -400,7 +402,7 @@ export async function processJob(job: Download): Promise<void> {
 async function handleFailure(job: Download, track: Track | null, e: unknown, aborted: boolean) {
   const notify = async (text: string) => {
     if (!job.chatId) return;
-    const kb: Keyboard = [[{ text: "Menu", callback_data: "menu:main" }]];
+    const kb: Keyboard = [[{ text: "Menu", callback_data: "v1:menu:main" }]];
     try {
       if (job.statusMessageId) await editMessage(job.chatId, job.statusMessageId, text, kb);
       else await sendMessage(job.chatId, text, kb);
@@ -411,7 +413,7 @@ async function handleFailure(job: Download, track: Track | null, e: unknown, abo
 
   if (e instanceof CancelledError || aborted) {
     await db.update(downloads).set({ status: "cancelled", stage: "cancelled", completedAt: new Date() }).where(sql`${downloads.id} = ${job.id} and ${downloads.status} in ('processing','cancelled')`);
-    await notify("Download cancelled.");
+    await notify("❌ Download cancelled.");
     log("info", "download", "Download cancelled", { jobId: job.id });
     return;
   }
@@ -427,11 +429,11 @@ async function handleFailure(job: Download, track: Track | null, e: unknown, abo
       .set({ status: "queued", stage: "retrying", progress: 0, error: message, runAfter: new Date(Date.now() + delaySec * 1000) })
       .where(sql`${downloads.id} = ${job.id} and ${downloads.status} = 'processing'`);
     log("warn", "download", "Download failed, will retry", { jobId: job.id, attempt: job.attempts, delaySec, error: raw });
-    if (job.chatId && job.statusMessageId && track) await editMessage(job.chatId, job.statusMessageId, `Temporary problem — retrying in ${delaySec}s (attempt ${job.attempts}/${job.maxAttempts})`, statusKeyboard(job.id)).catch(() => undefined);
+    if (job.chatId && job.statusMessageId && track) await editMessage(job.chatId, job.statusMessageId, `⚠️ Temporary problem — retrying in ${delaySec}s (attempt ${job.attempts}/${job.maxAttempts})`, statusKeyboard(job.id)).catch(() => undefined);
     return;
   }
 
   await db.update(downloads).set({ status: "failed", stage: "failed", error: message, completedAt: new Date() }).where(sql`${downloads.id} = ${job.id} and ${downloads.status} = 'processing'`);
   log("error", "download", "Download failed", { jobId: job.id, trackId: job.trackId, error: raw });
-  await notify(`<b>Download failed</b>\n${escHtml(message)}`);
+  await notify(`❌ <b>Download failed</b>\n${escHtml(message)}`);
 }

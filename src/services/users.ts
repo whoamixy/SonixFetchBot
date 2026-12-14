@@ -1,4 +1,4 @@
-import { and, count, eq, gte, inArray } from "drizzle-orm";
+import { and, count, eq, gte, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { downloads, plans, users, type Plan, type User } from "@/db/schema";
 import { cfg } from "@/lib/config";
@@ -79,16 +79,24 @@ export function startOfUtcDay(d = new Date()): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 }
 
-export async function downloadsToday(userId: number): Promise<number> {
-  const [r] = await db
-    .select({ n: count() })
-    .from(downloads)
-    .where(and(eq(downloads.userId, userId), gte(downloads.createdAt, startOfUtcDay()), inArray(downloads.status, ["queued", "processing", "done"])));
+export async function downloadsToday(userId: number, excludeJobId?: number): Promise<number> {
+  const where = and(
+    eq(downloads.userId, userId),
+    gte(downloads.createdAt, startOfUtcDay()),
+    inArray(downloads.status, ["queued", "processing", "done"]),
+    excludeJobId ? ne(downloads.id, excludeJobId) : undefined,
+  );
+  const [r] = await db.select({ n: count() }).from(downloads).where(where);
   return r?.n ?? 0;
 }
 
-export async function activeJobs(userId: number): Promise<number> {
-  const [r] = await db.select({ n: count() }).from(downloads).where(and(eq(downloads.userId, userId), inArray(downloads.status, ["queued", "processing"])));
+export async function activeJobs(userId: number, excludeJobId?: number): Promise<number> {
+  const where = and(
+    eq(downloads.userId, userId),
+    inArray(downloads.status, ["queued", "processing"]),
+    excludeJobId ? ne(downloads.id, excludeJobId) : undefined,
+  );
+  const [r] = await db.select({ n: count() }).from(downloads).where(where);
   return r?.n ?? 0;
 }
 
