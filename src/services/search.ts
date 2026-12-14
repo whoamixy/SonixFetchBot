@@ -1,5 +1,6 @@
 import type { Track } from "@/db/schema";
 import { log } from "@/lib/log";
+import { scoreTrack } from "@/lib/relevance";
 import { archiveEnabled, enabledAdapters, recordProviderResult } from "@/providers/registry";
 import type { ProviderTrack } from "@/providers/types";
 import { searchArchive, upsertProviderTrack } from "./tracks";
@@ -75,8 +76,18 @@ export async function searchTracks(rawQuery: string, opts: { limit?: number; tim
     merged.push(p);
   }
 
-  const rows: Track[] = [...archived];
-  for (const p of merged.slice(0, Math.max(0, limit - archived.length))) rows.push(await upsertProviderTrack(p));
+  // Language-aware relevance ranking across archive + provider candidates.
+  // Archive items are already DB rows; provider candidates are not yet upserted.
+  const ranked = [
+    ...archived.map((t) => ({ kind: "archive" as const, t, score: scoreTrack(query, { title: t.title, artist: t.artist, album: t.album, downloadable: t.downloadable, archived: true, downloadCount: t.downloadCount }) })),
+    ...merged.map((p) => ({ kind: "provider" as const, t: p, score: scoreTrack(query, { title: p.title, artist: p.artist, album: p.album, downloadable: p.downloadable }) })),
+  ].sort((a, b) => b.score - a.score);
+
+  const rows: Track[] = [];
+  for (const { kind, t } of ranked.slice(0, limit)) {
+    if (kind === "archive") rows.push(t as Track);
+    else rows.push(await upsertProviderTrack(t as ProviderTrack));
+  }
 
   cache.set(key, { at: Date.now(), ids: rows.map((r) => r.id) });
   if (cache.size > 300) cache.delete(cache.keys().next().value as string);

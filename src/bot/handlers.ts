@@ -8,6 +8,8 @@ import { escHtml, rateLimit, safeUrl } from "@/lib/security";
 import { getSetting, render } from "@/lib/settings";
 import { ffmpegAvailable } from "@/services/audio";
 import { cancelDownload, cancelUserJobs, enqueueDownload, userHistory } from "@/services/downloads";
+import { getAdapter } from "@/providers/registry";
+import { upsertProviderTrack } from "@/services/tracks";
 import { applySuccessfulPayment, createInvoice, invoiceBody, PaymentError, validatePreCheckout } from "@/services/payments";
 import { searchTracks } from "@/services/search";
 import { getTrack, popularTracks } from "@/services/tracks";
@@ -74,10 +76,14 @@ async function mainMenu(user: User): Promise<{ text: string; kb: Keyboard }> {
   if (ann.enabled && ann.text) text += `\n\n ${ann.text}`;
   const labels = buttons as Record<string, string>;
   const items = menu.items.filter((k) => labels[k]).map((k) => ({ text: labels[k], callback_data: `menu:${k}` }));
-  const kb: Keyboard = [];
-  for (let i = 0; i < items.length; i += 2) kb.push(items.slice(i, i + 2));
+  // Search gets a full-width row; everything else sits in balanced two-column rows.
+  const searchItem = items.find((i) => i.callback_data === "menu:search");
+  const rest = items.filter((i) => i !== searchItem);
   const url = miniAppUrl();
-  if (url) kb.unshift([{ text: labels.miniapp, web_app: { url } }]);
+  const kb: Keyboard = [];
+  if (url) kb.push([{ text: labels.miniapp, web_app: { url } }]);
+  if (searchItem) kb.push([searchItem]);
+  for (let i = 0; i < rest.length; i += 2) kb.push(rest.slice(i, i + 2));
   return { text, kb };
 }
 
@@ -111,7 +117,7 @@ async function screenText(ctx: Ctx, key: "help" | "about" | "privacy" | "terms")
 
 async function screenSearchPrompt(ctx: Ctx) {
   await setUserState(ctx.user.id, { mode: "search" });
-  await show(ctx, "<b>Search Music</b>\nSend me a <b>song title, artist, album or keywords</b>.\n\n<i>Example:</i> <code>lofi piano</code>", [await navRow()]);
+  await show(ctx, "🔎 <b>Search Music</b>\nSend me a <b>song title, artist, album or keywords</b>.\n\n<i>Example:</i> <code>lofi piano</code>", [await navRow()]);
 }
 
 async function screenResults(ctx: Ctx, ids: number[], query: string, page: number) {
@@ -122,7 +128,7 @@ async function screenResults(ctx: Ctx, ids: number[], query: string, page: numbe
   const byId = new Map(rows.map((r) => [r.id, r]));
   const list = slice.map((id) => byId.get(id)).filter(Boolean) as Track[];
   const text =
-    `<b>Results for “${escHtml(query)}”</b> (${p + 1}/${pages})\n\n` +
+    `🔎 <b>Results for “${escHtml(query)}”</b> (${p + 1}/${pages})\n\n` +
     list.map((t, i) => trackLine(t, i + 1)).join("\n\n") +
     "\n\n<i> = listen/open only (license does not allow download)</i>";
   const kb: Keyboard = [list.map((t, i) => ({ text: String(i + 1), callback_data: `trk:${t.id}` }))];
@@ -158,7 +164,7 @@ async function screenTrack(ctx: Ctx, id: number) {
     `${formatDuration(t.durationSec)}`,
     `Source: ${escHtml(t.provider)}${t.sourceQuality ? ` • ${escHtml(t.sourceQuality)}` : ""}`,
     t.license ? ` License: ${escHtml(t.license)}` : "License: not specified",
-    t.fileHash ? "Available instantly from the archive" : null,
+    t.fileHash ? "⚡ Available instantly from the archive" : null,
     t.downloadable ? null : "\n<i>Downloading is not permitted for this track. You can open the source page.</i>",
   ].filter(Boolean);
   const kb: Keyboard = [];
@@ -166,7 +172,7 @@ async function screenTrack(ctx: Ctx, id: number) {
     const opts = availableQualities({ planMaxBitrate: plan.maxBitrate, sourceBitrateKbps: t.fileBitrate, ffmpeg: ffmpegAvailable() });
     for (const o of opts) kb.push([{ text: `${o.label}`, callback_data: `dl:${t.id}:${o.value}` }]);
   }
-  const row: Keyboard[number] = [{ text: "Favorite", callback_data: `fav:${t.id}` }];
+  const row: Keyboard[number] = [{ text: "❤️ Favorite", callback_data: `fav:${t.id}` }];
   const src = safeUrl(t.sourceUrl);
   if (src) row.push({ text: "Source", url: src });
   kb.push(row);
@@ -182,6 +188,83 @@ async function screenTrack(ctx: Ctx, id: number) {
     /* artwork URL not accepted by Telegram → text only */
   }
   await sendMessage(ctx.chatId, text, kb);
+}
+
+/* ---------------------------------------------------------- link parsing */
+
+const LINK_RE = /https?:\/\/[^\s<>"']+/i;
+
+function parseLink(text: string): URL | null {
+  const m = LINK_RE.exec(text);
+  if (!m) return null;
+  const cleaned = m[0].replace(/[)\].,;:>]+$/, "");
+  try {
+    return new URL(cleaned);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve a supported source link through the authorised provider behind it.
+ * Unsupported platforms are refused honestly — we never download from a
+ * platform that does not grant us permission.
+ * Returns true when the message was handled (never falls through to search).
+ */
+async function handleLink(ctx: Ctx, text: string): Promise<boolean> {
+  const u = parseLink(text);
+  if (!u) return false;
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  try {
+    if (host === "jamendo.com") {
+      const id = u.pathname.match(/track\/(\d+)/)?.[1] ?? u.pathname.match(/(\d+)/)?.[1];
+      const adapter = getAdapter("jamendo");
+      if (id && adapter?.isConfigured()) {
+        const t = await adapter.getTrack(id).catch(() => null);
+        if (t) {
+          const saved = await upsertProviderTrack(t);
+          await screenTrack(ctx, saved.id);
+          return true;
+        }
+      }
+      await sendMessage(ctx.chatId, "We couldn't read that Jamendo link. Search by the song title instead.", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
+      return true;
+    }
+    if (host === "audius.co" || host === "audius.fm") {
+      const id = u.pathname.match(/track\/([^?#/]+)/)?.[1] ?? u.pathname.match(/([^?#/]+)/)?.[1];
+      const adapter = getAdapter("audius");
+      if (id && adapter?.isConfigured()) {
+        const t = await adapter.getTrack(id).catch(() => null);
+        if (t) {
+          const saved = await upsertProviderTrack(t);
+          await screenTrack(ctx, saved.id);
+          return true;
+        }
+      }
+      await sendMessage(ctx.chatId, "We couldn't read that Audius link. Search by the song title instead.", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
+      return true;
+    }
+    if (host === "archive.org" || host === "web.archive.org") {
+      const id = u.pathname.startsWith("/details/") ? u.pathname.split("/")[2] : u.pathname.split("/").filter(Boolean)[0];
+      const adapter = getAdapter("internetarchive");
+      if (id && adapter?.isConfigured()) {
+        const t = await adapter.getTrack(id).catch(() => null);
+        if (t) {
+          const saved = await upsertProviderTrack(t);
+          await screenTrack(ctx, saved.id);
+          return true;
+        }
+      }
+      await sendMessage(ctx.chatId, "We couldn't read that archive.org link. Search by the song title instead.", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
+      return true;
+    }
+    // Any other platform: we never fetch or download from it.
+    await sendMessage(ctx.chatId, "This link can't be used here — we only offer music from openly-licensed sources. Search by the song title instead (e.g. \"lofi piano\").", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
+    return true;
+  } catch (e) {
+    log("warn", "bot", "Link handling failed", { error: e instanceof Error ? e.message : String(e) });
+    return true;
+  }
 }
 
 async function actionDownload(ctx: Ctx, trackId: number, quality: string, cbId: string) {
@@ -206,8 +289,8 @@ async function actionDownload(ctx: Ctx, trackId: number, quality: string, cbId: 
 async function screenLibrary(ctx: Ctx, recent: boolean) {
   const hist = await userHistory(ctx.user.id, 40);
   const items = recent ? hist.slice(0, 8) : [...new Map(hist.filter((h) => h.job.status === "done").map((h) => [h.track.id, h])).values()].slice(0, 8);
-  const title = recent ? "<b>Recent Downloads</b>" : "<b>My Library</b>";
-  if (!items.length) return show(ctx, `${title}\n\nNothing here yet. Search for a song to get started!`, [[{ text: "Search Music", callback_data: "menu:search" }], await navRow()]);
+  const title = recent ? "🕐 <b>Recent Downloads</b>" : "📚 <b>My Library</b>";
+  if (!items.length) return show(ctx, `${title}\n\nNothing here yet. Search for a song to get started!`, [[{ text: "🔎 Search", callback_data: "menu:search" }], await navRow()]);
   const icon = (s: string) => ({ done: "Done", failed: "Failed", cancelled: "Cancelled", queued: "Queued", processing: "Processing" })[s] ?? "Unknown";
   const text = `${title}\n\n` + items.map((h) => `${icon(h.job.status)} <b>${escHtml(h.track.title)}</b> — ${escHtml(h.track.artist)}`).join("\n");
   const kb: Keyboard = items.map((h) => [{ text: `${h.track.title} — ${h.track.artist}`.slice(0, 55), callback_data: `trk:${h.track.id}` }]);
@@ -217,10 +300,10 @@ async function screenLibrary(ctx: Ctx, recent: boolean) {
 
 async function screenPopular(ctx: Ctx) {
   const list = await popularTracks(8);
-  if (!list.length) return show(ctx, "<b>Popular Music</b>\n\nNo downloads yet — be the first! Search for a song.", [[{ text: "Search Music", callback_data: "menu:search" }], await navRow()]);
+  if (!list.length) return show(ctx, "🔥 <b>Popular Music</b>\n\nNo downloads yet — be the first! Search for a song.", [[{ text: "🔎 Search", callback_data: "menu:search" }], await navRow()]);
   const kb: Keyboard = list.map((t) => [{ text: `${t.title} — ${t.artist}`.slice(0, 55), callback_data: `trk:${t.id}` }]);
   kb.push(await navRow());
-  await show(ctx, "<b>Popular Music</b>\nMost downloaded by the community:", kb);
+  await show(ctx, "🔥 <b>Popular Music</b>\nMost downloaded by the community:", kb);
 }
 
 async function screenQuality(ctx: Ctx) {
@@ -228,12 +311,12 @@ async function screenQuality(ctx: Ctx) {
   const labels: Record<string, string> = { original: "Original (best available)", "320": "MP3 320 kbps", "192": "MP3 192 kbps", "128": "MP3 128 kbps" };
   const kb: Keyboard = QUALITY_CHOICES.map((q) => {
     const locked = q !== "original" ? plan.maxBitrate > 0 && Number(q) > plan.maxBitrate : plan.maxBitrate > 0 && false;
-    return [{ text: `${ctx.user.quality === q ? "(current) " : ""}${locked ? "(locked) " : ""}${labels[q]}`, callback_data: locked ? "menu:premium" : `q:${q}` }];
+    return [{ text: `${ctx.user.quality === q ? "✅ " : ""}${locked ? "🔒 " : ""}${labels[q]}`, callback_data: locked ? "menu:premium" : `q:${q}` }];
   });
   kb.push(await navRow());
   await show(
     ctx,
-    `<b>Audio Quality</b>\nCurrent: <b>${escHtml(labels[ctx.user.quality] ?? ctx.user.quality)}</b>\nYour plan (${escHtml(plan.name)}) converts up to ${plan.maxBitrate ? plan.maxBitrate + " kbps" : "original quality"}.\n\n<i>We never upscale: if a source is lower quality than your choice, you receive the original file. Conversion requires ffmpeg on the server (${ffmpegAvailable() ? "available" : "not available here"}).</i>`,
+    `🎧 <b>Audio Quality</b>\nCurrent: <b>${escHtml(labels[ctx.user.quality] ?? ctx.user.quality)}</b>\nYour plan (${escHtml(plan.name)}) converts up to ${plan.maxBitrate ? plan.maxBitrate + " kbps" : "original quality"}.\n\n<i>We never upscale: if a source is lower quality than your choice, you receive the original file. Conversion requires ffmpeg on the server (${ffmpegAvailable() ? "available" : "not available here"}).</i>`,
     kb,
   );
 }
@@ -241,11 +324,11 @@ async function screenQuality(ctx: Ctx) {
 async function screenSettings(ctx: Ctx) {
   const plan = await getUserPlan(ctx.user);
   const used = await downloadsToday(ctx.user.id);
-  const text = `<b>Settings</b>\n\nPlan: <b>${escHtml(plan.name)}</b>${effectivePlanKey(ctx.user) !== "free" && ctx.user.premiumUntil ? ` (until ${ctx.user.premiumUntil.toISOString().slice(0, 10)})` : ""}\nToday: ${used}/${dailyLimitFor(ctx.user, plan)}\n Quality: ${escHtml(ctx.user.quality)}\n Donor wall: ${ctx.user.showDonor ? "visible" : "hidden"}`;
+  const text = `⚙️ <b>Settings</b>\n\nPlan: <b>${escHtml(plan.name)}</b>${effectivePlanKey(ctx.user) !== "free" && ctx.user.premiumUntil ? ` (until ${ctx.user.premiumUntil.toISOString().slice(0, 10)})` : ""}\nToday: ${used}/${dailyLimitFor(ctx.user, plan)}\nQuality: ${escHtml(ctx.user.quality)}\nDonor wall: ${ctx.user.showDonor ? "visible" : "hidden"}`;
   await show(ctx, text, [
-    [{ text: "Audio Quality", callback_data: "menu:quality" }],
+    [{ text: "🎧 Audio Quality", callback_data: "menu:quality" }],
     [{ text: `Donor recognition: ${ctx.user.showDonor ? "ON" : "OFF"}`, callback_data: "donor:toggle" }],
-    [{ text: "Premium", callback_data: "menu:premium" }],
+    [{ text: "💎 Premium", callback_data: "menu:premium" }],
     await navRow(),
   ]);
 }
@@ -255,9 +338,9 @@ async function screenPremium(ctx: Ctx) {
   const list = await db.select().from(plans).where(eq(plans.active, true)).orderBy(plans.sortOrder);
   const current = effectivePlanKey(ctx.user);
   const body = list
-    .map((p) => `<b>${escHtml(p.name)}</b>${p.key === current ? "  (current)" : ""}${p.priceStars ? ` — Stars ${p.priceStars} / ${p.durationDays} days` : " — free"}\n${p.features.map((f) => `• ${escHtml(f)}`).join("\n")}`)
+    .map((p) => `<b>${escHtml(p.name)}</b>${p.key === current ? "  (current)" : ""}${p.priceStars ? ` — Stars ${p.priceStars} / ${p.durationDays} days` : " — free"}\n${p.features.map((f) => `▸ ${escHtml(f)}`).join("\n")}`)
     .join("\n\n");
-  const kb: Keyboard = list.filter((p) => p.priceStars > 0).map((p) => [{ text: `Get ${p.name} — Stars ${p.priceStars}`, callback_data: `buy:${p.key}` }]);
+  const kb: Keyboard = list.filter((p) => p.priceStars > 0).map((p) => [{ text: `💎 Get ${p.name} — Stars ${p.priceStars}`, callback_data: `buy:${p.key}` }]);
   kb.push(await navRow());
   const until = current !== "free" && ctx.user.premiumUntil ? `\n\nActive until <b>${ctx.user.premiumUntil.toISOString().slice(0, 10)}</b>` : "";
   await show(ctx, `${render(texts.premiumIntro, { brand: escHtml(b.name) })}\n\n${body}${until}`, kb);
@@ -270,7 +353,11 @@ async function screenDonate(ctx: Ctx) {
   const kb: Keyboard = [];
   for (let i = 0; i < row.length; i += 3) kb.push(row.slice(i, i + 3));
   kb.push(await navRow());
-  await show(ctx, `${render(texts.donateIntro, { brand: escHtml(b.name) })}\n\n<i>Payments are processed by Telegram Stars.</i>`, kb);
+  await show(
+    ctx,
+    `${render(texts.donateIntro, { brand: escHtml(b.name) })}\n\n💎 <b>Want premium perks?</b> Check /premium to see what's available with your support!\n\n<i>Payments are processed by Telegram Stars.</i>`,
+    kb,
+  );
 }
 
 async function actionInvoice(ctx: Ctx, req: { kind: "premium"; planKey: string } | { kind: "donation"; amount: number }, cbId: string) {
@@ -310,7 +397,7 @@ const COMMANDS: Record<string, (ctx: Ctx) => Promise<void>> = {
   cancel: async (c) => {
     const cancelled = await cancelUserJobs(c.user.id);
     await setUserState(c.user.id, { mode: "idle" });
-    await sendMessage(c.chatId, cancelled.length ? `Cancelled ${cancelled.length} active download(s).` : "Nothing to cancel. Operation reset.", [[{ text: "Menu", callback_data: "menu:main" }]]);
+    await sendMessage(c.chatId, cancelled.length ? `✅ Cancelled ${cancelled.length} active download(s).` : "✅ Nothing to cancel. Operation reset.", [[{ text: "Menu", callback_data: "menu:main" }]]);
   },
 };
 
@@ -362,6 +449,14 @@ async function handleMessage(m: TgMessage) {
     const fn = COMMANDS[c.cmd];
     if (fn) return fn(ctx);
     return void (await sendMessage(m.chat.id, "Unknown command. Use /help."));
+  }
+  // A URL → resolve through the authorised provider behind it (never through third-party downloaders).
+  if (LINK_RE.test(m.text)) {
+    const handled = await handleLink(ctx, m.text).catch((e) => {
+      log("warn", "bot", "Link handling failed unexpectedly", { error: e instanceof Error ? e.message : String(e) });
+      return true;
+    });
+    if (handled) return;
   }
   const q = m.text.trim();
   if (q.length < 2) return void (await sendMessage(m.chat.id, "Please send at least 2 characters to search."));

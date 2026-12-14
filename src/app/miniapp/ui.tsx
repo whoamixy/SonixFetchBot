@@ -175,7 +175,7 @@ export function SearchIcon() {
 export function Modal({ open, children, onClose, label }: { open: boolean; children: ReactNode; onClose: () => void; label: string }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={label} style={{ background: "rgba(0,0,0,.6)", backdropFilter: "blur(4px)" }} onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={label} onClick={onClose} style={{ background: "rgba(0,0,0,.6)", WebkitBackdropFilter: "blur(4px)", backdropFilter: "blur(4px)" }}>
       <div className="pop card w-full max-w-sm p-5" style={{ background: "var(--bg)" }} onClick={(e) => e.stopPropagation()}>
         {children}
       </div>

@@ -295,7 +295,7 @@ export default function MiniApp() {
 
         {now && cur.name !== "player" && (
           <div className="pop fixed inset-x-0 z-30 mx-auto max-w-md px-3" style={{ bottom: "calc(70px + env(safe-area-inset-bottom, 0px) + var(--tg-safe-area-inset-bottom, 0px))" }}>
-            <div className="card flex items-center gap-3 p-2 pr-3 shadow-xl" style={{ background: "var(--card2)", backdropFilter: "blur(12px)" }}>
+            <div className="glass card flex items-center gap-3 p-2 pr-3 shadow-xl">
               <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => push("player")} aria-label="Open player">
                 <Cover src={now.artworkUrl} size={40} title={now.title} />
                 <span className="min-w-0"><span className="block truncate text-sm font-semibold">{now.title}</span><span className="block truncate text-xs" style={{ color: "var(--hint)" }}>{now.artist}</span></span>
@@ -307,7 +307,7 @@ export default function MiniApp() {
           </div>
         )}
 
-        <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 border-t" style={{ background: "color-mix(in srgb, var(--bg) 92%, transparent)", backdropFilter: "blur(16px)", borderColor: "var(--line)", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + var(--tg-safe-area-inset-bottom, 0px))" }}>
+        <nav aria-label="Main" className="glass fixed inset-x-0 bottom-0 z-40 border-t" style={{ borderColor: "var(--line)", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + var(--tg-safe-area-inset-bottom, 0px))" }}>
           <ul className="mx-auto flex max-w-md justify-around">
             {TABS.map((t) => {
               const on = activeTab === t.name || (t.name === "profile" && ["downloads", "history", "favorites", "settings", "support", "about"].includes(activeTab));
