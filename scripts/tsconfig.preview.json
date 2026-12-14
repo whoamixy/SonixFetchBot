@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "paths": {
+      "@/db": ["tests/pglite-db.ts"],
+      "@/db/*": ["src/db/*"],
+      "@/*": ["src/*"]
+    }
+  },
+  "include": ["../scripts/**/*.ts", "../src/**/*.ts", "../tests/pglite-db.ts", "../tests/pglite-setup.ts"]
+}
