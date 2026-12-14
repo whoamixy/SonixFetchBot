@@ -386,7 +386,8 @@ export const adminRoutes: RouteDef<Auth>[] = [
       const set: Partial<typeof plans.$inferInsert> = {
         name: v.str(b.name, "name", { min: 1, max: 40 }),
         description: v.str(b.description, "description", { optional: true, max: 200 }),
-        dailyLimit: v.int(b.dailyLimit, "dailyLimit", { min: 0, max: 100000 }),
+        // Free is always limited (>= 1). Other plans may pass -1 = unlimited.
+        dailyLimit: v.int(b.dailyLimit, "dailyLimit", { min: params.key === "free" ? 1 : -1, max: 100000 }),
         maxFileMb: v.int(b.maxFileMb, "maxFileMb", { min: 1, max: 2000 }),
         maxBitrate: v.int(b.maxBitrate, "maxBitrate", { min: 0, max: 320 }),
         concurrentJobs: v.int(b.concurrentJobs, "concurrentJobs", { min: 1, max: 20 }),

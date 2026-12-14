@@ -17,7 +17,7 @@ import { db } from "@/db";
 import { downloads, favorites, payments, tracks, users, plans, type Track, type User } from "@/db/schema";
 import { cfg } from "@/lib/config";
 import { log } from "@/lib/log";
-import { availableQualities, effectivePlanKey, formatDuration, QUALITY_CHOICES } from "@/lib/quality";
+import { availableQualities, effectivePlanKey, formatDailyLimit, formatDuration, QUALITY_CHOICES } from "@/lib/quality";
 import { escHtml, rateLimit, safeUrl } from "@/lib/security";
 import { getSetting, render } from "@/lib/settings";
 import { ffmpegAvailable } from "@/services/audio";
@@ -317,7 +317,7 @@ async function screenQuality(ctx: Ctx) {
 async function screenSettings(ctx: Ctx) {
   const plan = await getUserPlan(ctx.user);
   const used = await downloadsToday(ctx.user.id);
-  const text = `⚙️ <b>Settings</b>\n\nPlan: <b>${escHtml(plan.name)}</b>${effectivePlanKey(ctx.user) !== "free" && ctx.user.premiumUntil ? ` (until ${ctx.user.premiumUntil.toISOString().slice(0, 10)})` : ""}\nToday: ${used}/${dailyLimitFor(ctx.user, plan)}\nQuality: ${escHtml(ctx.user.quality)}\nDonor wall: ${ctx.user.showDonor ? "visible" : "hidden"}`;
+  const text = `⚙️ <b>Settings</b>\n\nPlan: <b>${escHtml(plan.name)}</b>${effectivePlanKey(ctx.user) !== "free" && ctx.user.premiumUntil ? ` (until ${ctx.user.premiumUntil.toISOString().slice(0, 10)})` : ""}\nToday: ${used}/${formatDailyLimit(dailyLimitFor(ctx.user, plan))}\nQuality: ${escHtml(ctx.user.quality)}\nDonor wall: ${ctx.user.showDonor ? "visible" : "hidden"}`;
   await show(ctx, text, [
     [{ text: "🎧 Audio Quality", callback_data: "menu:quality" }],
     [{ text: `Donor recognition: ${ctx.user.showDonor ? "ON" : "OFF"}`, callback_data: "donor:toggle" }],

@@ -31,15 +31,15 @@ export async function ensureSeed(): Promise<void> {
       {
         key: "premium",
         name: "Premium",
-        description: "Higher limits, original quality and priority processing.",
-        dailyLimit: 100,
+        description: "Unlimited downloads, original quality and priority processing.",
+        dailyLimit: -1, // -1 = unlimited
         maxFileMb: 50,
         maxBitrate: 0,
         concurrentJobs: 3,
         priority: 10,
         priceStars: 250,
         durationDays: 30,
-        features: ["100 downloads per day", "Up to 50 MB files", "Original quality", "Priority queue", "Premium badge"],
+        features: ["Unlimited downloads", "Up to 50 MB files", "Original quality", "Priority queue", "Premium badge"],
         sortOrder: 1,
       },
     ])

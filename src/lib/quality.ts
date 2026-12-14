@@ -76,6 +76,14 @@ export function addPremiumDays(current: Date | null, days: number, now = new Dat
   return new Date(base.getTime() + days * 86400_000);
 }
 
+/**
+ * Display helper for daily limits: negative = unlimited (e.g. Premium).
+ * Free plans always have a positive limit (enforced in admin routes).
+ */
+export function formatDailyLimit(limit: number): string {
+  return limit < 0 ? "Unlimited" : String(limit);
+}
+
 export function formatDuration(sec?: number | null): string {
   if (!sec || sec <= 0) return "–";
   const m = Math.floor(sec / 60);
