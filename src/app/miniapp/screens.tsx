@@ -144,17 +144,43 @@ export function SearchScreen() {
           e.preventDefault();
           void run(q);
         }}
-        className="sticky top-0 z-10 -mx-1 flex gap-2 px-1 pb-3 pt-1"
+        className="sticky top-0 z-10 -mx-1 px-1 pb-3 pt-1"
         style={{ background: "var(--bg)" }}
         role="search"
       >
         <label className="sr-only" htmlFor="q">
           Search music
         </label>
-        <input id="q" value={q} onChange={(e) => setQ(e.target.value)} maxLength={100} placeholder="Title, artist, album…" enterKeyHint="search" autoFocus className="card min-w-0 flex-1 px-4 py-3 text-[15px] outline-none" style={{ color: "var(--fg)" }} />
-        <button className="btn btn-primary" aria-label="Search" disabled={state.loading}>
-          {state.loading ? <Spinner /> : <SearchIcon size={18} />}
-        </button>
+        <div className="search-bar">
+          <SearchIcon size={19} className="search-icon" aria-hidden />
+          <input
+            id="q"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            maxLength={100}
+            placeholder="Title, artist, album…"
+            enterKeyHint="search"
+            autoFocus
+            aria-label="Search music"
+          />
+          {q.length > 0 && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="Clear search"
+              onClick={() => {
+                setQ("");
+                // keep focus on the input after clearing
+                requestAnimationFrame(() => document.getElementById("q")?.focus());
+              }}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          )}
+          <button type="submit" className="search-submit" aria-label="Search" disabled={state.loading}>
+            {state.loading ? <Spinner /> : <SearchIcon size={18} aria-hidden />}
+          </button>
+        </div>
       </form>
       {state.errors.length > 0 && (
         <p className="mb-2 rounded-xl px-3 py-2 text-xs" style={{ background: "color-mix(in srgb, #f5b942 15%, transparent)", color: "#f5b942" }}>

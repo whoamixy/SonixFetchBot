@@ -266,6 +266,99 @@ select {
   padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 
+/* ---------------------------------------------------------------- search bar */
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.45rem 0.45rem 0.9rem;
+  border-radius: 16px;
+  background: var(--card2, #1e1e22);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 0.22s var(--ease-push), box-shadow 0.22s var(--ease-push), background-color 0.22s;
+}
+.search-bar:focus-within {
+  border-color: var(--accent2, #3b82f6);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent2, #3b82f6) 22%, transparent), 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+.search-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  color: var(--fg, #f4f4f6);
+  font-size: 16px; /* keep ≥16px so iOS Safari / Android WebView do not auto-zoom */
+  line-height: 1.5;
+  padding: 0.55rem 0.1rem;
+}
+.search-bar input::placeholder {
+  color: var(--hint, #9a9aa3);
+  opacity: 0.85;
+}
+.search-bar .search-icon {
+  flex-shrink: 0;
+  color: var(--hint, #9a9aa3);
+  transition: color 0.2s;
+}
+.search-bar:focus-within .search-icon {
+  color: var(--accent, #7c5cff);
+}
+.search-bar .search-clear {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hint, #9a9aa3) 16%, transparent);
+  color: var(--hint, #9a9aa3);
+  flex-shrink: 0;
+  transition: background-color 0.2s, color 0.2s, transform 0.15s var(--ease-push);
+}
+.search-bar .search-clear:active { transform: scale(0.9); }
+.search-bar .search-submit {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 40px;
+  padding: 0 0.85rem;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent, #7c5cff), var(--accent2, #2563eb));
+  color: #fff;
+  border: 0;
+  font-weight: 600;
+  transition: transform 0.15s var(--ease-push), opacity 0.2s, filter 0.2s;
+}
+.search-bar .search-submit:active { transform: scale(0.96); }
+.search-bar .search-submit:disabled { opacity: 0.55; }
+.search-bar .search-submit:focus-visible { outline: 2px solid var(--accent2, #3b82f6); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- glass */
+.glass {
+  background: color-mix(in srgb, var(--bg2, #121214) 78%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+}
+/* Fallback for Android / older WebViews and low-memory devices: solid, no blur */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background: var(--bg2, #121214);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Prefer-reduced-motion: keep everything functional without animation */
+@media (prefers-reduced-motion: reduce) {
+  .search-bar, .search-bar .search-submit, .search-bar .search-clear, .search-bar .search-icon { transition: none !important; }
+}
+
 /* ============================================================
    Mini App scope (.ma) — re-themed to the same token palette
    ============================================================ */
