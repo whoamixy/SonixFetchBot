@@ -1,3 +1,13 @@
+/**
+ * Provider registry.
+ *
+ * The code-level adapters live here; the "archive" row is a local pseudo-provider.
+ * Admin controls (enable/disable, priority, config overrides) live in the providers
+ * table — adding a provider means implementing MusicProvider and registering it above.
+ *
+ * Ordering rule: enabledAdapters() returns adapters in admin `priority` order (lower
+ * number = first), and is what the multi-source fallback chain walks.
+ */
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { providers } from "@/db/schema";

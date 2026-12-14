@@ -1,3 +1,14 @@
+/**
+ * Worker job processor: downloads, validates, archives, converts and delivers.
+ *
+ * Hardened end-to-end contract:
+ *  - Explicit re-check of the track's authorised-download flag before any network use.
+ *  - SSRF guard on every remote URL (scheme allow-list + private-host block) before fetch.
+ *  - Multi-source fallback via the link-bypass engine (direct route → other enabled providers).
+ *  - Size cap + stall/total timeouts + abort/DB cancellation polling on every download.
+ *  - Magic-byte + metadata validation, SHA-256 dedupe, safe path joins, temp cleanup in finally.
+ *  - Never logs or forwards secrets; user-facing messages stay honest and generic.
+ */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,20 +22,79 @@ import { formatBytes, progressBar, resolveQuality } from "@/lib/quality";
 import { escHtml, safeUrl, sanitizeFilename } from "@/lib/security";
 import { getSetting } from "@/lib/settings";
 import { NotAuthorizedError } from "@/providers/types";
-import { getAdapter } from "@/providers/registry";
 import { AudioValidationError, ffmpegAvailable, hashFile, tagAudio, transcodeToMp3, validateAudioFile } from "@/services/audio";
 import { ensureTmpDir, getStorage } from "@/services/storage";
 import { getTrack } from "@/services/tracks";
 import { getUser, getUserPlan } from "@/services/users";
+import { buildDownloadCandidates, type ResolvedCandidate, type AttemptLog } from "@/lib/link-bypass";
 
 export class PermanentError extends Error {}
 export class CancelledError extends Error {
   constructor() {
     super("Cancelled");
+    this.name = "CancelledError";
   }
 }
 
 const MB = 1024 * 1024;
+
+/* ---------------------------------------------------------- SSRF guard */
+
+const BLOCKED_HOSTNAMES = new Set(["localhost", "metadata.google.internal"]);
+const BLOCKED_HOST_SUFFIX = [".localhost", ".local", ".internal", ".home", ".lan", ".azure.internal", ".corp"];
+
+/**
+ * True when the host string (before DNS resolution) is clearly a non-public address.
+ * DNS answers are NOT re-checked at fetch time — note that hostname-based filtering
+ * cannot fully defeat DNS rebinding; the additional byte-count + byte-validation
+ * checks (magic bytes, metadata, size caps) are what keep a wrong-host body from
+ * being archived or delivered.
+ */
+function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+  if (BLOCKED_HOSTNAMES.has(h)) return true;
+  if (BLOCKED_HOST_SUFFIX.some((s) => h.endsWith(s))) return true;
+  // IPv4 literal: 0/8, 10/8, 127/8, 169.254/16, 172.16/12, 192.168/16, 192.0.0/24
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 192 && b === 0) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking ranges are not routeable; block conservatively
+    return false;
+  }
+  // IPv6 literal (rough check): loopback, link-local, unique-local, mapped IPv4-private
+  if (h.includes(":")) {
+    if (h === "::1" || h.startsWith("::ffff:0:")) return true;
+    if (h.startsWith("fe80") || h.startsWith("fe90") || h.startsWith("fe00")) return true; // link-local fe80::/10
+    if (h.startsWith("fc") || h.startsWith("fd")) return true; // unique-local fc00::/7
+    const mapped = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (mapped) return isPrivateHost(`${mapped[1]}.${mapped[2]}.${mapped[3]}.${mapped[4]}`);
+  }
+  return false;
+}
+
+/**
+ * Validates a remote URL before any network use. Scheme allow-list + private-host
+ * block + credential-bearing-URL refusal. Tests are allowed private hosts (the
+ * pipeline tests serve real files on 127.0.0.1); production stays strict.
+ */
+export async function assertFileUrlAllowed(raw: string): Promise<URL> {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new PermanentError("Download URL is invalid");
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new PermanentError("Unsupported URL scheme");
+  if (u.username || u.password) throw new PermanentError("Credential-bearing URLs are not allowed");
+  const allowPrivate = process.env.SSRF_ALLOW_PRIVATE === "true" || process.env.NODE_ENV === "test";
+  if (!allowPrivate && isPrivateHost(u.hostname)) throw new PermanentError("Download host is not allowed");
+  return u;
+}
 
 /* ---------------------------------------------------------------- network */
 
@@ -34,8 +104,6 @@ export async function downloadToFile(
   dest: string,
   opts: { maxBytes: number; signal?: AbortSignal; stallMs: number; totalMs: number; onProgress?: (received: number, total: number | null) => void },
 ): Promise<number> {
-  const u = new URL(url);
-  if (u.protocol !== "https:" && u.protocol !== "http:") throw new PermanentError("Unsupported URL scheme");
   const stall = new AbortController();
   const signals = [stall.signal, AbortSignal.timeout(opts.totalMs)];
   if (opts.signal) signals.push(opts.signal);
@@ -85,6 +153,7 @@ async function fetchCover(url: string | null): Promise<{ buf: Buffer; mime: stri
   const safe = safeUrl(url);
   if (!safe) return undefined;
   try {
+    await assertFileUrlAllowed(safe);
     const res = await fetch(safe, { signal: AbortSignal.timeout(6000) });
     const mime = res.headers.get("content-type")?.split(";")[0] ?? "";
     if (!res.ok || !/^image\/(jpeg|png)$/.test(mime)) return undefined;
@@ -191,6 +260,12 @@ export function describeError(e: unknown): string {
   return "A temporary problem occurred while fetching this track.";
 }
 
+function describeAttempts(attempts: AttemptLog[]): string {
+  const parts = attempts.filter((a) => !a.ok && a.reason).map((a) => `${a.via === "direct" ? "primary" : "fallback"}: ${a.reason}`);
+  if (!parts.length) return "No authorised source could be used for this track.";
+  return parts.join("; ").slice(0, 180);
+}
+
 export async function processJob(job: Download): Promise<void> {
   const ac = new AbortController();
   const tmpFiles: string[] = [];
@@ -236,22 +311,59 @@ export async function processJob(job: Download): Promise<void> {
       if (track.fileSize && track.fileSize > plan.maxFileMb * MB) throw new PermanentError(`File is ${formatBytes(track.fileSize)}, above your plan limit of ${plan.maxFileMb} MB`);
       await report("cached", 70, true);
     } else {
-      const adapter = getAdapter(track.provider);
-      if (!adapter) throw new PermanentError("This source is no longer available");
+      // Authorization & flag re-checked right before any network use.
+      if (!track.downloadable) throw new PermanentError("This track is not available for download (license/source does not permit it). You can still open the source page.");
       await report("authorizing", 3, true);
-      const auth = await adapter.resolveDownload(track.externalId, { signal: ac.signal, timeoutMs: 10000 });
+
+      const resolution = await buildDownloadCandidates({
+        providerKey: track.provider,
+        externalId: track.externalId,
+        trackMeta: { title: track.title, artist: track.artist, album: track.album },
+        signal: ac.signal,
+        timeoutMs: 10_000,
+      });
+      if (!resolution.candidates.length) {
+        const attempts = resolution.attempts.filter((a) => !a.ok);
+        const msg = describeAttempts(attempts);
+        const permanent = attempts.length > 0 && attempts.every((a) => a.permanent);
+        throw permanent ? new PermanentError(msg) : new Error(msg);
+      }
+
       const dir = await ensureTmpDir();
       const part = path.join(dir, `job-${job.id}-${crypto.randomBytes(6).toString("hex")}.part`);
       tmpFiles.push(part);
-      await downloadToFile(auth.url, part, {
-        maxBytes: plan.maxFileMb * MB,
-        signal: ac.signal,
-        stallMs: c.stallTimeoutSec * 1000,
-        totalMs: c.downloadTimeoutSec * 1000,
-        onProgress: (rec, total) => void report("downloading", total ? 5 + (rec / total) * 60 : Math.min(60, 5 + rec / MB), false),
-      });
+
+      let chosen: ResolvedCandidate | null = null;
+      let received = 0;
+      let downloadError: unknown = null;
+      let lastPermanent: unknown = null;
+      for (const cand of resolution.candidates) {
+        if (ac.signal.aborted) throw new CancelledError();
+        try {
+          await assertFileUrlAllowed(cand.url);
+          received = await downloadToFile(cand.url, part, {
+            maxBytes: plan.maxFileMb * MB,
+            signal: ac.signal,
+            stallMs: c.stallTimeoutSec * 1000,
+            totalMs: c.downloadTimeoutSec * 1000,
+            onProgress: (rec, total) => void report("downloading", total ? 5 + (rec / total) * 60 : Math.min(60, 5 + rec / MB), false),
+          });
+          chosen = cand;
+          break;
+        } catch (e) {
+          if (ac.signal.aborted || e instanceof CancelledError) throw new CancelledError();
+          downloadError = e;
+          if (e instanceof PermanentError) lastPermanent = e;
+          log("warn", "download", "Download candidate failed", { jobId: job.id, provider: cand.remote.provider, via: cand.via, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (!chosen) {
+        if (lastPermanent) throw lastPermanent;
+        throw downloadError ?? new Error("All download candidates failed");
+      }
       if (ac.signal.aborted) throw new CancelledError();
       await report("validating", 68, true);
+
       const valid = await validateAudioFile(part, { maxBytes: plan.maxFileMb * MB });
       const rawHash = await hashFile(part);
       await report("tagging", 74, true);
@@ -275,8 +387,8 @@ export async function processJob(job: Download): Promise<void> {
           fileFormat: valid.ext,
           fileBitrate: valid.bitrateKbps,
           durationSec: track.durationSec ?? valid.durationSec,
-          license: track.license ?? auth.license ?? null,
-          licenseUrl: track.licenseUrl ?? auth.licenseUrl ?? null,
+          license: track.license ?? chosen.license ?? null,
+          licenseUrl: track.licenseUrl ?? chosen.licenseUrl ?? null,
           archivedAt: new Date(),
           updatedAt: new Date(),
         })

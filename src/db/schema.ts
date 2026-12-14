@@ -1,3 +1,14 @@
+/**
+ * Database schema — single source of truth for the PostgreSQL tables.
+ *
+ * Migration contract: the physical DDL below MUST stay in sync with
+ * `drizzle/0000_adorable_raider.sql` (and any later migration). Changing any
+ * column, default, constraint or index requires a new migration — do NOT edit
+ * this file to "fix" a schema mismatch without a matching migration. There are
+ * intentionally NO foreign-key constraints (the app orchestrates referential
+ * integrity in code — see services/*). Keep numbering/ordering of columns the
+ * same as the migration.
+ */
 import {
   pgTable,
   serial,
@@ -11,6 +22,54 @@ import {
   index,
   primaryKey,
 } from "drizzle-orm/pg-core";
+
+/* ------------------------------------------------------------ status unions */
+
+/** Known values for the `users.role` column (stored as text; admins may only be user | admin). */
+export type UserRole = "user" | "admin";
+/** Known values for the `users.status` column. */
+export type UserStatus = "active" | "restricted";
+/** Known values for the `users.quality` column (seeded/validated against QUALITY_CHOICES in lib/quality.ts). */
+export type QualityValue = "original" | "320" | "192" | "128";
+/** Known values for the `users.format` column. */
+export type UserFormat = "original" | "mp3";
+/** Known lifecycle values for the `downloads.status` column. */
+export type DownloadStatus = "queued" | "processing" | "done" | "failed" | "cancelled";
+/** Known queue stages written by the worker (report/reportProgress in worker/processor.ts). */
+export type DownloadStage =
+  | "queued"
+  | "starting"
+  | "cached"
+  | "authorizing"
+  | "downloading"
+  | "validating"
+  | "tagging"
+  | "converting"
+  | "uploading"
+  | "retrying"
+  | "done"
+  | "failed"
+  | "cancelled";
+/** Download origin (who started the job). */
+export type DownloadSource = "bot" | "miniapp";
+/** Known values for `payments.kind`. */
+export type PaymentKind = "premium" | "donation";
+/** Known values for `payments.status`. */
+export type PaymentStatus = "pending" | "paid" | "refunded" | "failed";
+/** Known values for `broadcasts.audience`. */
+export type BroadcastAudience = "all" | "premium" | "free" | "active";
+/** Known values for `broadcasts.status`. */
+export type BroadcastStatus = "draft" | "sending" | "done" | "cancelled";
+/** Known values for `logs.level` (kept in sync with lib/log.ts). */
+export type LogLevel = "debug" | "info" | "warn" | "error";
+/** Known values for `logs.category` (kept in sync with lib/log.ts). */
+export type LogCategory = "app" | "error" | "admin" | "download" | "provider" | "security" | "worker" | "payment" | "bot";
+/** Known values for `admin_users.role` (see RBAC table in server/admin-routes.ts). */
+export type AdminRole = "superadmin" | "admin" | "support";
+/** Known values for provider health in `providers.last_status`. */
+export type ProviderStatus = "unknown" | "ok" | "error";
+
+/* ----------------------------------------------------------------- tables */
 
 /** Telegram (and guest web) users. */
 export const users = pgTable(
@@ -40,7 +99,7 @@ export const users = pgTable(
   (t) => [index("users_last_seen_idx").on(t.lastSeenAt), index("users_plan_idx").on(t.plan)],
 );
 
-/** Configurable subscription plans (Free / Premium). */
+/** Configurable subscription plans (Free / Premium / ...). `key` is a stable slug used for lookups and invoice payloads. */
 export const plans = pgTable("plans", {
   key: text("key").primaryKey(),
   name: text("name").notNull(),
@@ -143,6 +202,7 @@ export const downloads = pgTable(
   ],
 );
 
+/** User-tracked favorites — composite PK (user_id, track_id). */
 export const favorites = pgTable(
   "favorites",
   {
@@ -174,12 +234,14 @@ export const payments = pgTable(
   (t) => [index("payments_user_idx").on(t.userId), index("payments_status_idx").on(t.status)],
 );
 
+/** Global key/value settings (bot texts, plans, providers' non-secret config). */
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").$type<unknown>().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Bulk broadcast jobs (admin → all/premium/free/active users). */
 export const broadcasts = pgTable("broadcasts", {
   id: serial("id").primaryKey(),
   text: text("text").notNull(),
@@ -196,6 +258,7 @@ export const broadcasts = pgTable("broadcasts", {
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 });
 
+/** Structured logs (stdout + DB). `meta` never carries secrets (see lib/log.ts). */
 export const logs = pgTable(
   "logs",
   {
@@ -209,6 +272,7 @@ export const logs = pgTable(
   (t) => [index("logs_cat_idx").on(t.category, t.createdAt)],
 );
 
+/** Admin dashboard accounts (username/password, RBAC role). */
 export const adminUsers = pgTable("admin_users", {
   id: serial("id").primaryKey(),
   username: text("username").notNull().unique(),
@@ -221,9 +285,27 @@ export const adminUsers = pgTable("admin_users", {
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
 
+/* ------------------------------------------------------------ row types */
+
 export type User = typeof users.$inferSelect;
+export type UserInsert = typeof users.$inferInsert;
 export type Plan = typeof plans.$inferSelect;
+export type PlanInsert = typeof plans.$inferInsert;
+export type Provider = typeof providers.$inferSelect;
+export type ProviderInsert = typeof providers.$inferInsert;
 export type Track = typeof tracks.$inferSelect;
+export type TrackInsert = typeof tracks.$inferInsert;
 export type Download = typeof downloads.$inferSelect;
+export type DownloadInsert = typeof downloads.$inferInsert;
+export type Favorite = typeof favorites.$inferSelect;
+export type FavoriteInsert = typeof favorites.$inferInsert;
 export type Payment = typeof payments.$inferSelect;
+export type PaymentInsert = typeof payments.$inferInsert;
+export type Setting = typeof settings.$inferSelect;
+export type SettingInsert = typeof settings.$inferInsert;
+export type Broadcast = typeof broadcasts.$inferSelect;
+export type BroadcastInsert = typeof broadcasts.$inferInsert;
+export type Log = typeof logs.$inferSelect;
+export type LogInsert = typeof logs.$inferInsert;
 export type AdminUser = typeof adminUsers.$inferSelect;
+export type AdminUserInsert = typeof adminUsers.$inferInsert;

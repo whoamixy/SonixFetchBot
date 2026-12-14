@@ -1,3 +1,7 @@
+/**
+ * Internet Archive adapter — public-domain / Creative-Commons items only.
+ * Hardened: external ids are capped and sanitised; resolveDownload re-checks the license.
+ */
 import { fetchJson } from "@/lib/http";
 import { licenseFromUrl } from "./jamendo";
 import { NotAuthorizedError, type CallOpts, type MusicProvider, type ProviderTrack } from "./types";
@@ -17,11 +21,20 @@ interface IaFile {
   source?: string;
 }
 
+const MAX_ID_LEN = 200;
+
 const first = (v?: string | string[]) => (Array.isArray(v) ? v[0] : v);
 
 /** Strip Lucene operators from user input to keep the query predictable. */
 export function sanitizeQuery(q: string): string {
   return q.replace(/[^\p{L}\p{N}\s'\-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+/** Validate a raw external id before any network use. */
+function validId(id: string): string {
+  const t = id.trim();
+  if (!t || t.length > MAX_ID_LEN) return "";
+  return t;
 }
 
 export function mapIa(d: IaDoc): ProviderTrack {
@@ -78,7 +91,9 @@ export const internetarchive: MusicProvider = {
     return (data.response?.docs ?? []).map(mapIa);
   },
 
-  async getTrack(id: string, opts: CallOpts = {}) {
+  async getTrack(rawId: string, opts: CallOpts = {}) {
+    const id = validId(rawId);
+    if (!id) return null;
     const m = await metadata(id, opts);
     if (!m.metadata) return null;
     const t = mapIa({ identifier: id, title: m.metadata.title, creator: m.metadata.creator, licenseurl: m.metadata.licenseurl });
@@ -88,9 +103,12 @@ export const internetarchive: MusicProvider = {
     return t;
   },
 
-  async resolveDownload(id: string, opts: CallOpts = {}) {
+  async resolveDownload(rawId: string, opts: CallOpts = {}) {
+    const id = validId(rawId);
+    if (!id) throw new NotAuthorizedError("Item id is invalid");
     const m = await metadata(id, opts);
     const licenseUrl = m.metadata?.licenseurl || null;
+    // Re-check the license at resolve time — search-time filtering alone is not enough.
     if (!licenseUrl || !/creativecommons\.org|publicdomain/i.test(licenseUrl)) throw new NotAuthorizedError("Item has no open license");
     const f = pickAudioFile(m.files ?? []);
     if (!f) throw new NotAuthorizedError("No audio file found in this item");

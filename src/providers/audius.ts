@@ -1,8 +1,16 @@
+/**
+ * Audius adapter — decentralised streaming catalogue.
+ * Streaming is always available for listening; downloads only for tracks
+ * whose artist enabled download access.
+ * Hardened: external ids are capped; queries are trimmed/capped.
+ */
 import { cfg } from "@/lib/config";
 import { fetchJson } from "@/lib/http";
 import { NotAuthorizedError, type CallOpts, type MusicProvider, type ProviderTrack } from "./types";
 
 const BASE = "https://api.audius.co/v1";
+const MAX_ID_LEN = 200;
+const MAX_QUERY = 100;
 
 interface AudiusRaw {
   id: string;
@@ -40,6 +48,15 @@ export function mapAudius(r: AudiusRaw): ProviderTrack {
 
 const app = () => `app_name=${encodeURIComponent(cfg().audiusAppName)}`;
 
+function normQuery(q: string): string {
+  return q.replace(/\s+/g, " ").trim().slice(0, MAX_QUERY);
+}
+
+function validId(id: string): string {
+  const t = id.trim();
+  return !t || t.length > MAX_ID_LEN ? "" : t;
+}
+
 export const audius: MusicProvider = {
   key: "audius",
   name: "Audius",
@@ -49,19 +66,25 @@ export const audius: MusicProvider = {
   configHint: "No key required. Optionally set AUDIUS_APP_NAME.",
 
   async search(query: string, opts: CallOpts = {}) {
-    const data = await fetchJson<{ data?: AudiusRaw[] }>(`${BASE}/tracks/search?query=${encodeURIComponent(query)}&limit=${opts.limit ?? 10}&${app()}`, {
+    const q = normQuery(query);
+    if (!q) return [];
+    const data = await fetchJson<{ data?: AudiusRaw[] }>(`${BASE}/tracks/search?query=${encodeURIComponent(q)}&limit=${opts.limit ?? 10}&${app()}`, {
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,
     });
     return (data.data ?? []).map(mapAudius);
   },
 
-  async getTrack(id: string, opts: CallOpts = {}) {
+  async getTrack(rawId: string, opts: CallOpts = {}) {
+    const id = validId(rawId);
+    if (!id) return null;
     const data = await fetchJson<{ data?: AudiusRaw }>(`${BASE}/tracks/${encodeURIComponent(id)}?${app()}`, { signal: opts.signal, timeoutMs: opts.timeoutMs });
     return data.data ? mapAudius(data.data) : null;
   },
 
-  async resolveDownload(id: string, opts: CallOpts = {}) {
+  async resolveDownload(rawId: string, opts: CallOpts = {}) {
+    const id = validId(rawId);
+    if (!id) throw new NotAuthorizedError("Track id is invalid");
     const t = await this.getTrack(id, opts);
     if (!t) throw new NotAuthorizedError("Track not found at provider");
     if (!t.downloadable) throw new NotAuthorizedError("The artist has not enabled downloads for this track");

@@ -1,6 +1,18 @@
-import { eq, inArray, desc, and, sql } from "drizzle-orm";
+/**
+ * Bot message/callback/payment router — bot-wide UX and the / commands.
+ *
+ * Hardened:
+ *  - Every callback payload id is validated (strict positive integer) — garbage ids
+ *    can never reach the database or the download queue.
+ *  - Search queries are normalised and capped.
+ *  - Links are parsed through the shared link-bypass engine; supported platforms resolve
+ *    via the authorised provider; unsupported platforms are refused honestly.
+ *  - Payment/donation payloads are strictly validated before invoice creation.
+ *  - All copy text is preserved from the original implementation.
+ */
+import { eq, inArray, and, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { downloads, favorites, tracks, users, plans, type Track, type User } from "@/db/schema";
+import { downloads, favorites, payments, tracks, users, plans, type Track, type User } from "@/db/schema";
 import { cfg } from "@/lib/config";
 import { log } from "@/lib/log";
 import { availableQualities, effectivePlanKey, formatDuration, QUALITY_CHOICES } from "@/lib/quality";
@@ -15,6 +27,12 @@ import { searchTracks } from "@/services/search";
 import { getTrack, popularTracks } from "@/services/tracks";
 import { downloadsToday, getUserPlan, isAdminUser, setUserState, upsertTelegramUser, type TgFrom, dailyLimitFor } from "@/services/users";
 import { answerCallback, editMessage, isNotModified, sendMessage, tg, type Keyboard } from "./telegram";
+import { parseInput, normalizeQuery, resolveLinkToTrack } from "@/lib/link-bypass";
+
+/** Max donation amount, mirrors the admin UI bounds (Stars). */
+const MAX_DONATION = 100_000;
+/** Callback-data plan key: slugs only. */
+const PLAN_KEY_RE = /^[a-z0-9_-]{1,40}$/;
 
 /* ------------------------------------------------------------ update types */
 
@@ -51,6 +69,20 @@ const PAGE = 5;
 /* ----------------------------------------------------------------- helpers */
 
 const miniAppUrl = () => (cfg().appUrl.startsWith("https://") ? `${cfg().appUrl}/miniapp` : null);
+
+/** Strict positive-integer parser for callback payload ids. Garbage → null. */
+function positiveId(s: string | undefined): number | null {
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** Strict non-negative integer page index from a callback payload. */
+function pageIndex(s: string | undefined): number {
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.floor(n);
+}
 
 async function show(ctx: Ctx, text: string, kb?: Keyboard) {
   if (ctx.editId) {
@@ -122,7 +154,7 @@ async function screenSearchPrompt(ctx: Ctx) {
 
 async function screenResults(ctx: Ctx, ids: number[], query: string, page: number) {
   const pages = Math.max(1, Math.ceil(ids.length / PAGE));
-  const p = Math.min(Math.max(0, page), pages - 1);
+  const p = Math.min(Math.max(0, Math.floor(page)), pages - 1);
   const slice = ids.slice(p * PAGE, p * PAGE + PAGE);
   const rows = slice.length ? await db.select().from(tracks).where(inArray(tracks.id, slice)) : [];
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -192,19 +224,6 @@ async function screenTrack(ctx: Ctx, id: number) {
 
 /* ---------------------------------------------------------- link parsing */
 
-const LINK_RE = /https?:\/\/[^\s<>"']+/i;
-
-function parseLink(text: string): URL | null {
-  const m = LINK_RE.exec(text);
-  if (!m) return null;
-  const cleaned = m[0].replace(/[)\].,;:>]+$/, "");
-  try {
-    return new URL(cleaned);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Resolve a supported source link through the authorised provider behind it.
  * Unsupported platforms are refused honestly — we never download from a
@@ -212,59 +231,27 @@ function parseLink(text: string): URL | null {
  * Returns true when the message was handled (never falls through to search).
  */
 async function handleLink(ctx: Ctx, text: string): Promise<boolean> {
-  const u = parseLink(text);
-  if (!u) return false;
-  const host = u.hostname.toLowerCase().replace(/^www\./, "");
-  try {
-    if (host === "jamendo.com") {
-      const id = u.pathname.match(/track\/(\d+)/)?.[1] ?? u.pathname.match(/(\d+)/)?.[1];
-      const adapter = getAdapter("jamendo");
-      if (id && adapter?.isConfigured()) {
-        const t = await adapter.getTrack(id).catch(() => null);
-        if (t) {
-          const saved = await upsertProviderTrack(t);
-          await screenTrack(ctx, saved.id);
-          return true;
-        }
-      }
-      await sendMessage(ctx.chatId, "We couldn't read that Jamendo link. Search by the song title instead.", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
-      return true;
-    }
-    if (host === "audius.co" || host === "audius.fm") {
-      const id = u.pathname.match(/track\/([^?#/]+)/)?.[1] ?? u.pathname.match(/([^?#/]+)/)?.[1];
-      const adapter = getAdapter("audius");
-      if (id && adapter?.isConfigured()) {
-        const t = await adapter.getTrack(id).catch(() => null);
-        if (t) {
-          const saved = await upsertProviderTrack(t);
-          await screenTrack(ctx, saved.id);
-          return true;
-        }
-      }
-      await sendMessage(ctx.chatId, "We couldn't read that Audius link. Search by the song title instead.", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
-      return true;
-    }
-    if (host === "archive.org" || host === "web.archive.org") {
-      const id = u.pathname.startsWith("/details/") ? u.pathname.split("/")[2] : u.pathname.split("/").filter(Boolean)[0];
-      const adapter = getAdapter("internetarchive");
-      if (id && adapter?.isConfigured()) {
-        const t = await adapter.getTrack(id).catch(() => null);
-        if (t) {
-          const saved = await upsertProviderTrack(t);
-          await screenTrack(ctx, saved.id);
-          return true;
-        }
-      }
-      await sendMessage(ctx.chatId, "We couldn't read that archive.org link. Search by the song title instead.", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
-      return true;
-    }
-    // Any other platform: we never fetch or download from it.
-    await sendMessage(ctx.chatId, "This link can't be used here — we only offer music from openly-licensed sources. Search by the song title instead (e.g. \"lofi piano\").", [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
-    return true;
-  } catch (e) {
-    log("warn", "bot", "Link handling failed", { error: e instanceof Error ? e.message : String(e) });
+  const input = parseInput(text);
+  if (input.kind === "unsupported-link") {
+    await sendMessage(
+      ctx.chatId,
+      "This link can't be used here — we only offer music from openly-licensed sources. Search by the song title instead (e.g. \"lofi piano\").",
+      [[{ text: "🔎 Search", callback_data: "menu:search" }]],
+    );
     return true;
   }
+  if (input.kind !== "link") return false; // plain text → caller searches
+  if (input.platform && input.externalId && getAdapter(input.platform)?.isConfigured()) {
+    const t = await resolveLinkToTrack(input).catch(() => null);
+    if (t) {
+      const saved = await upsertProviderTrack(t);
+      await screenTrack(ctx, saved.id);
+      return true;
+    }
+  }
+  const label = input.platform === "jamendo" ? "Jamendo" : input.platform === "audius" ? "Audius" : "archive.org";
+  await sendMessage(ctx.chatId, `We couldn't read that ${label} link. Search by the song title instead.`, [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
+  return true;
 }
 
 async function actionDownload(ctx: Ctx, trackId: number, quality: string, cbId: string) {
@@ -443,7 +430,7 @@ async function handleMessage(m: TgMessage) {
   const c = parseCommand(m.text);
   if (c) {
     if (c.cmd === "search") {
-      if (c.args) return runSearch(ctx, c.args);
+      if (c.args) return runSearch(ctx, normalizeQuery(c.args));
       return screenSearchPrompt(ctx);
     }
     const fn = COMMANDS[c.cmd];
@@ -451,16 +438,17 @@ async function handleMessage(m: TgMessage) {
     return void (await sendMessage(m.chat.id, "Unknown command. Use /help."));
   }
   // A URL → resolve through the authorised provider behind it (never through third-party downloaders).
-  if (LINK_RE.test(m.text)) {
+  const input = parseInput(m.text);
+  if (input.kind === "unsupported-link" || input.kind === "link") {
     const handled = await handleLink(ctx, m.text).catch((e) => {
       log("warn", "bot", "Link handling failed unexpectedly", { error: e instanceof Error ? e.message : String(e) });
       return true;
     });
     if (handled) return;
   }
-  const q = m.text.trim();
+  const q = normalizeQuery(m.text);
   if (q.length < 2) return void (await sendMessage(m.chat.id, "Please send at least 2 characters to search."));
-  return runSearch(ctx, q.slice(0, 100));
+  return runSearch(ctx, q);
 }
 
 async function handlePayment(ctx: Ctx, sp: NonNullable<TgMessage["successful_payment"]>) {
@@ -500,20 +488,28 @@ async function handleCallback(q: TgCallback) {
       const fn = MENU[a];
       return fn ? fn(ctx) : screenMain(ctx);
     }
-    case "trk":
+    case "trk": {
+      const id = positiveId(a);
+      if (!id) return void (await answerCallback(q.id));
       await answerCallback(q.id);
-      return screenTrack(ctx, Number(a));
-    case "dl":
-      return actionDownload(ctx, Number(a), b ?? "original", q.id);
+      return screenTrack(ctx, id);
+    }
+    case "dl": {
+      const id = positiveId(a);
+      if (!id) return void (await answerCallback(q.id));
+      return actionDownload(ctx, id, b ?? "original", q.id);
+    }
     case "cx": {
-      const j = await cancelDownload(Number(a), user.id);
+      const id = positiveId(a);
+      if (!id) return void (await answerCallback(q.id));
+      const j = await cancelDownload(id, user.id);
       return void (await answerCallback(q.id, j ? "Cancelling…" : "Nothing to cancel"));
     }
     case "sp": {
       await answerCallback(q.id);
       const st = user.state as { q?: string; ids?: number[] };
       if (!st.ids?.length) return screenSearchPrompt(ctx);
-      return screenResults(ctx, st.ids, st.q ?? "", Number(a) || 0);
+      return screenResults(ctx, st.ids, st.q ?? "", pageIndex(a));
     }
     case "q": {
       if (!QUALITY_CHOICES.includes(a as never)) return void (await answerCallback(q.id));
@@ -522,19 +518,28 @@ async function handleCallback(q: TgCallback) {
       return screenQuality({ ...ctx, user: u });
     }
     case "fav": {
-      const id = Number(a);
+      const id = positiveId(a);
+      if (!id) return void (await answerCallback(q.id));
       const del = await db.delete(favorites).where(and(eq(favorites.userId, user.id), eq(favorites.trackId, id))).returning();
       if (!del.length && (await getTrack(id))) await db.insert(favorites).values({ userId: user.id, trackId: id }).onConflictDoNothing();
       return void (await answerCallback(q.id, del.length ? "Removed from favorites" : "Added to favorites"));
     }
-    case "buy":
+    case "buy": {
+      if (!PLAN_KEY_RE.test(a ?? "")) return void (await answerCallback(q.id));
       return actionInvoice(ctx, { kind: "premium", planKey: a }, q.id);
-    case "don":
-      return actionInvoice(ctx, { kind: "donation", amount: Number(a) }, q.id);
+    }
+    case "don": {
+      const amount = Number(a);
+      if (!Number.isInteger(amount) || amount < 1 || amount > MAX_DONATION) return void (await answerCallback(q.id, "Unsupported amount", true));
+      const don = await getSetting("bot.donation");
+      if (!don.enabled || !don.amounts.includes(amount)) return void (await answerCallback(q.id, "Unsupported amount", true));
+      return actionInvoice(ctx, { kind: "donation", amount }, q.id);
+    }
     case "dnp": {
+      const paymentId = positiveId(a);
+      if (!paymentId) return void (await answerCallback(q.id));
       const show_ = b === "1";
-      const { payments } = await import("@/db/schema");
-      await db.update(payments).set({ donorPublic: show_ }).where(and(eq(payments.id, Number(a)), eq(payments.userId, user.id)));
+      await db.update(payments).set({ donorPublic: show_ }).where(and(eq(payments.id, paymentId), eq(payments.userId, user.id)));
       await db.update(users).set({ showDonor: show_ }).where(eq(users.id, user.id));
       await answerCallback(q.id, show_ ? "Thank you! Your name will be shown" : "Okay, you stay anonymous");
       return;
@@ -572,5 +577,3 @@ export async function handleUpdate(update: TgUpdate): Promise<void> {
     log("error", "bot", "Update handler failed", { error: e instanceof Error ? e.message : String(e), updateId: update.update_id });
   }
 }
-
-void desc;

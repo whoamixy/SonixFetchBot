@@ -1,6 +1,14 @@
 /**
  * Provider adapter contract. Capabilities are deliberately separate:
  * a provider that can search does NOT automatically allow downloading.
+ *
+ * Contract rules:
+ *  - search() never throws for an empty/invalid query (returns []).
+ *  - getTrack() returns null when the item does not exist (not an exception).
+ *  - resolveDownload() throws NotAuthorizedError when the track must not be
+ *    downloaded (license/source does not grant access), and network errors
+ *    propagate as-is (callers decide: retry or degrade).
+ *  - Adapters never place secrets in URLs, logs or returned metadata.
  */
 export interface ProviderCapabilities {
   search: boolean;
