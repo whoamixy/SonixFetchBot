@@ -6,7 +6,7 @@ export interface Point {
 }
 
 /** Dependency-free SVG bar chart. */
-export function BarChart({ data, color = "#7c5cff", height = 140 }: { data: Point[]; color?: string; height?: number }) {
+export function BarChart({ data, color = "#b8d65b", height = 140 }: { data: Point[]; color?: string; height?: number }) {
   const max = Math.max(1, ...data.map((d) => d.value));
   const w = 100 / Math.max(1, data.length);
   return (
@@ -24,7 +24,7 @@ export function BarChart({ data, color = "#7c5cff", height = 140 }: { data: Poin
   );
 }
 
-export function LineChart({ data, color = "#3b82f6", height = 140 }: { data: Point[]; color?: string; height?: number }) {
+export function LineChart({ data, color = "#e3b04f", height = 140 }: { data: Point[]; color?: string; height?: number }) {
   const max = Math.max(1, ...data.map((d) => d.value));
   const H = height / 2;
   const step = 100 / Math.max(1, data.length - 1);

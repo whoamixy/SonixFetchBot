@@ -9,7 +9,7 @@ export const DEFAULTS = {
     tagline: "Open-licensed music, delivered to Telegram",
     supportUsername: "",
     supportUrl: "",
-    accent: "#7c5cff",
+    accent: "#b8d65b",
   },
   "bot.texts": {
     welcome:
