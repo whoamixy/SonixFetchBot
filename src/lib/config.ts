@@ -12,7 +12,7 @@ function num(v: string | undefined, d: number): number {
 
 /** Env values often arrive with stray whitespace/newlines or wrapping quotes when pasted into a dashboard. */
 function clean(v: string | undefined): string {
-  return (v ?? "").trim().replace(/^(["'`])(.*)\1$/s, "$2").trim();
+  return (v ?? "").trim().replace(/^(["'`])([\s\S]*)\1$/, "$2").trim();
 }
 
 export function cfg() {
