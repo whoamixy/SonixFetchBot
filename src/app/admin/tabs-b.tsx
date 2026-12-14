@@ -16,7 +16,7 @@ const GROUPS: Record<string, { title: string; hint?: string }> = {
   "bot.announcement": { title: "Announcement", hint: "Shown below the welcome message in /start." },
   "bot.notifications": { title: "Notifications" },
   "bot.donation": { title: "Donations", hint: "Amounts are in Telegram Stars (comma-separated)." },
-  "app.features": { title: "Features", hint: "Maintenance mode blocks non-admin users. Web guest mode lets people use the Mini App in a browser with Free limits." },
+  "app.features": { title: "Features", hint: "Maintenance mode blocks non-admin users. Web guest mode lets people use the Mini App in a browser with Free limits. Downloads enabled/fallback enabled are the live admin kill-switches for the download worker (checked mid-flight)." },
 };
 
 function SettingsForm({ k, value, can, onSaved }: { k: string; value: any; can: boolean; onSaved: () => void }) {

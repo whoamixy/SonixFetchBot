@@ -18,14 +18,14 @@ import { downloads, tracks, type Download, type Plan, type Track } from "@/db/sc
 import { editMessage, sendMessage, tg, tgUpload, TelegramError, type Keyboard } from "@/bot/telegram";
 import { cfg } from "@/lib/config";
 import { log } from "@/lib/log";
-import { formatBytes, progressBar, resolveQuality } from "@/lib/quality";
-import { escHtml, safeUrl, sanitizeFilename } from "@/lib/security";
+import { checkDownloadAllowed, formatBytes, progressBar, resolveQuality } from "@/lib/quality";
+import { assertFileUrlAllowed, escHtml, safeUrl, sanitizeFilename } from "@/lib/security";
 import { getSetting } from "@/lib/settings";
 import { NotAuthorizedError } from "@/providers/types";
 import { AudioValidationError, ffmpegAvailable, hashFile, tagAudio, transcodeToMp3, validateAudioFile } from "@/services/audio";
 import { ensureTmpDir, getStorage } from "@/services/storage";
 import { getTrack } from "@/services/tracks";
-import { getUser, getUserPlan } from "@/services/users";
+import { activeJobs, dailyLimitFor, downloadsToday, getUser, getUserPlan } from "@/services/users";
 import { buildDownloadCandidates, type ResolvedCandidate, type AttemptLog } from "@/lib/link-bypass";
 
 export class PermanentError extends Error {}
@@ -38,62 +38,13 @@ export class CancelledError extends Error {
 
 const MB = 1024 * 1024;
 
-/* ---------------------------------------------------------- SSRF guard */
-
-const BLOCKED_HOSTNAMES = new Set(["localhost", "metadata.google.internal"]);
-const BLOCKED_HOST_SUFFIX = [".localhost", ".local", ".internal", ".home", ".lan", ".azure.internal", ".corp"];
-
-/**
- * True when the host string (before DNS resolution) is clearly a non-public address.
- * DNS answers are NOT re-checked at fetch time — note that hostname-based filtering
- * cannot fully defeat DNS rebinding; the additional byte-count + byte-validation
- * checks (magic bytes, metadata, size caps) are what keep a wrong-host body from
- * being archived or delivered.
- */
-function isPrivateHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
-  if (BLOCKED_HOSTNAMES.has(h)) return true;
-  if (BLOCKED_HOST_SUFFIX.some((s) => h.endsWith(s))) return true;
-  // IPv4 literal: 0/8, 10/8, 127/8, 169.254/16, 172.16/12, 192.168/16, 192.0.0/24
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 192 && b === 0) return true;
-    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking ranges are not routeable; block conservatively
-    return false;
-  }
-  // IPv6 literal (rough check): loopback, link-local, unique-local, mapped IPv4-private
-  if (h.includes(":")) {
-    if (h === "::1" || h.startsWith("::ffff:0:")) return true;
-    if (h.startsWith("fe80") || h.startsWith("fe90") || h.startsWith("fe00")) return true; // link-local fe80::/10
-    if (h.startsWith("fc") || h.startsWith("fd")) return true; // unique-local fc00::/7
-    const mapped = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-    if (mapped) return isPrivateHost(`${mapped[1]}.${mapped[2]}.${mapped[3]}.${mapped[4]}`);
-  }
-  return false;
-}
-
-/**
- * Validates a remote URL before any network use. Scheme allow-list + private-host
- * block + credential-bearing-URL refusal. Tests are allowed private hosts (the
- * pipeline tests serve real files on 127.0.0.1); production stays strict.
- */
-export async function assertFileUrlAllowed(raw: string): Promise<URL> {
-  let u: URL;
+/** Guard that maps URL-safety rejections onto permanent job errors (no retry). */
+function guardUrl(raw: string): URL {
   try {
-    u = new URL(raw);
-  } catch {
-    throw new PermanentError("Download URL is invalid");
+    return assertFileUrlAllowed(raw);
+  } catch (e) {
+    throw new PermanentError(e instanceof Error ? e.message : "URL is invalid");
   }
-  if (u.protocol !== "https:" && u.protocol !== "http:") throw new PermanentError("Unsupported URL scheme");
-  if (u.username || u.password) throw new PermanentError("Credential-bearing URLs are not allowed");
-  const allowPrivate = process.env.SSRF_ALLOW_PRIVATE === "true" || process.env.NODE_ENV === "test";
-  if (!allowPrivate && isPrivateHost(u.hostname)) throw new PermanentError("Download host is not allowed");
-  return u;
 }
 
 /* ---------------------------------------------------------------- network */
@@ -153,7 +104,7 @@ async function fetchCover(url: string | null): Promise<{ buf: Buffer; mime: stri
   const safe = safeUrl(url);
   if (!safe) return undefined;
   try {
-    await assertFileUrlAllowed(safe);
+    assertFileUrlAllowed(safe);
     const res = await fetch(safe, { signal: AbortSignal.timeout(6000) });
     const mime = res.headers.get("content-type")?.split(";")[0] ?? "";
     if (!res.ok || !/^image\/(jpeg|png)$/.test(mime)) return undefined;
@@ -301,7 +252,23 @@ export async function processJob(job: Download): Promise<void> {
     const user = await getUser(job.userId);
     if (!track || !user) throw new PermanentError("Track or user no longer exists");
     if (user.status !== "active") throw new PermanentError("Your account is restricted");
+    // Admin kill switch (same as the queue choke point): nothing downloads mid-flight
+    // once the admin has disabled downloads.
+    const features = await getSetting("app.features");
+    if (!features.downloadsEnabled) throw new PermanentError("Downloads are currently disabled. Please try again later.");
     const plan = await getUserPlan(user);
+    // Quota re-check at the worker boundary (the queue gate is the primary check; defence in depth).
+    const usedToday = await downloadsToday(user.id);
+    const active = await activeJobs(user.id);
+    const verdict = checkDownloadAllowed({
+      userStatus: user.status,
+      dailyLimit: dailyLimitFor(user, plan),
+      usedToday,
+      activeJobs: active,
+      concurrentLimit: plan.concurrentJobs,
+      trackDownloadable: track.downloadable && !track.hidden,
+    });
+    if (!verdict.ok) throw new PermanentError(verdict.message);
     const storage = getStorage();
     const c = cfg();
     await report("starting", 1, true);
@@ -321,6 +288,7 @@ export async function processJob(job: Download): Promise<void> {
         trackMeta: { title: track.title, artist: track.artist, album: track.album },
         signal: ac.signal,
         timeoutMs: 10_000,
+        fallbackEnabled: features.fallbackEnabled,
       });
       if (!resolution.candidates.length) {
         const attempts = resolution.attempts.filter((a) => !a.ok);
@@ -340,7 +308,7 @@ export async function processJob(job: Download): Promise<void> {
       for (const cand of resolution.candidates) {
         if (ac.signal.aborted) throw new CancelledError();
         try {
-          await assertFileUrlAllowed(cand.url);
+          guardUrl(cand.url);
           received = await downloadToFile(cand.url, part, {
             maxBytes: plan.maxFileMb * MB,
             signal: ac.signal,

@@ -2,6 +2,7 @@ import { and, count, desc, eq, gt, inArray, lt, or } from "drizzle-orm";
 import { db } from "@/db";
 import { downloads, type Download, type Track, type User } from "@/db/schema";
 import { checkDownloadAllowed, QUALITY_CHOICES } from "@/lib/quality";
+import { getSetting } from "@/lib/settings";
 import { activeJobs, dailyLimitFor, downloadsToday, getUserPlan } from "./users";
 
 export type EnqueueResult = { ok: true; job: Download; position: number; existing: boolean } | { ok: false; code: string; message: string };
@@ -20,6 +21,10 @@ export async function enqueueDownload(input: {
 }): Promise<EnqueueResult> {
   const { user, track } = input;
   const plan = await getUserPlan(user);
+
+  // Global kill switch (admin): when downloads are disabled, nothing queues.
+  const features = await getSetting("app.features");
+  if (!features.downloadsEnabled) return { ok: false, code: "downloads_disabled", message: "Downloads are currently disabled. Please try again later." };
 
   const [existing] = await db
     .select()

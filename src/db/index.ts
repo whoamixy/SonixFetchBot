@@ -1,24 +1,50 @@
-import { drizzle } from "drizzle-orm/node-postgres";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-const databaseUrl = process.env.DATABASE_URL;
-
-if (!databaseUrl) {
-  throw new Error("DATABASE_URL is required");
-}
-
+/**
+ * Database access is LAZY: importing this module never throws and never creates a
+ * connection. The pool is created on first use (first query), which keeps boot and
+ * health checks alive even when DATABASE_URL is absent or the server is briefly
+ * unreachable — the health endpoint reports the problem instead of crashing.
+ */
 const globalForDb = globalThis as typeof globalThis & {
   __arenaNextJsPostgresqlPool?: Pool;
 };
 
-export const pool =
-  globalForDb.__arenaNextJsPostgresqlPool ??
-  new Pool({
-    connectionString: databaseUrl,
-  });
-
-if (process.env.NODE_ENV !== "production") {
+function getPool(): Pool {
+  if (globalForDb.__arenaNextJsPostgresqlPool) return globalForDb.__arenaNextJsPostgresqlPool;
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error("DATABASE_URL is required");
+  const pool = new Pool({ connectionString: databaseUrl });
+  pool.on("error", () => undefined); // idle-client errors are logged by callers; never crash the process
   globalForDb.__arenaNextJsPostgresqlPool = pool;
+  return pool;
 }
 
-export const db = drizzle(pool);
+let cachedDb: unknown = null;
+
+function getDb(): Record<string | symbol, unknown> {
+  if (!cachedDb) cachedDb = drizzle(getPool()) as unknown;
+  return cachedDb as Record<string | symbol, unknown>;
+}
+
+export const db = new Proxy({} as Record<string | symbol, unknown>, {
+  get(_target, prop) {
+    const real = getDb();
+    const v = real[prop];
+    return typeof v === "function" ? (v as Function).bind(real) : v;
+  },
+}) as unknown as NodePgDatabase<Record<string, unknown>>;
+
+/** Close the connection pool; used by graceful shutdown. Idempotent. */
+export async function closeDb(): Promise<void> {
+  const pool = globalForDb.__arenaNextJsPostgresqlPool;
+  if (!pool) return;
+  globalForDb.__arenaNextJsPostgresqlPool = undefined;
+  cachedDb = null;
+  try {
+    await pool.end();
+  } catch (e) {
+    /* ignore */
+  }
+}
