@@ -83,11 +83,11 @@ export async function searchTracks(rawQuery: string, opts: { limit?: number; tim
     ...merged.map((p) => ({ kind: "provider" as const, t: p, score: scoreTrack(query, { title: p.title, artist: p.artist, album: p.album, downloadable: p.downloadable }) })),
   ].sort((a, b) => b.score - a.score);
 
-  const rows: Track[] = [];
-  for (const { kind, t } of ranked.slice(0, limit)) {
-    if (kind === "archive") rows.push(t as Track);
-    else rows.push(await upsertProviderTrack(t as ProviderTrack));
-  }
+  // Upsert candidates in parallel — sequential provider upserts would add a
+  // roundtrip per track to every single search.
+  const rows: Track[] = await Promise.all(
+    ranked.slice(0, limit).map(async ({ kind, t }) => (kind === "archive" ? (t as Track) : await upsertProviderTrack(t as ProviderTrack))),
+  );
 
   cache.set(key, { at: Date.now(), ids: rows.map((r) => r.id) });
   if (cache.size > 300) cache.delete(cache.keys().next().value as string);

@@ -7,8 +7,8 @@
  * FOR UPDATE SKIP LOCKED) guarantees no two workers process the same job.
  */
 import crypto from "node:crypto";
-import { and, eq, lt, ne, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { and, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { db, closeDb } from "@/db";
 import { downloads, settings, users } from "@/db/schema";
 import { sendMessage } from "@/bot/telegram";
 import { cfg } from "@/lib/config";
@@ -28,6 +28,9 @@ const state = {
   startedAt: 0,
   stopRequested: false,
 };
+
+/** Jobs currently handled by this process (for graceful shutdown). */
+const activeJobIds = new Set<number>();
 
 /** Atomically claims the next runnable job. FOR UPDATE SKIP LOCKED guarantees that several worker
  * instances (or slots) never process the same job twice. */
@@ -74,6 +77,7 @@ async function slot(n: number) {
       continue;
     }
     state.active++;
+    activeJobIds.add(job.id);
     try {
       await processJob(job);
       state.processed++;
@@ -81,6 +85,7 @@ async function slot(n: number) {
       log("error", "worker", "processJob crashed", { jobId: job.id, error: e instanceof Error ? e.message : String(e) });
     } finally {
       state.active--;
+      activeJobIds.delete(job.id);
     }
   }
 }
@@ -152,8 +157,30 @@ export function startWorker() {
     timers.forEach(clearInterval);
     timers = [];
     log("info", "worker", "Worker shutting down", { instance: INSTANCE, active: state.active });
-    // Graceful shutdown: stop claiming, let in-flight jobs finish (bounded by a hard deadline).
-    void waitForDrain(8_000).then(() => process.exit(0));
+
+    // Hard ceiling: even if the drain or pool close hangs, the process must exit.
+    const watchdog = setTimeout(() => process.exit(0), 15_000);
+    watchdog.unref?.();
+
+    // Stop claiming; let in-flight jobs finish (bounded). Cancel remaining work and close handles.
+    void (async () => {
+      try {
+        if (activeJobIds.size) {
+          // Mark this instance's in-flight jobs cancelled so their monitors abort,
+          // then their temp files are cleaned up by the job itself.
+          await db
+            .update(downloads)
+            .set({ status: "cancelled", stage: "cancelled", completedAt: new Date() })
+            .where(and(inArray(downloads.id, [...activeJobIds]), eq(downloads.status, "processing")))
+            .catch(() => undefined);
+        }
+        await waitForDrain(8_000);
+        await closeDb();
+      } finally {
+        clearTimeout(watchdog);
+        process.exit(0);
+      }
+    })();
   };
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);

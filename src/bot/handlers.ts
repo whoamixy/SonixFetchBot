@@ -5,8 +5,10 @@
  *  - Every callback payload id is validated (strict positive integer) — garbage ids
  *    can never reach the database or the download queue.
  *  - Search queries are normalised and capped.
- *  - Links are parsed through the shared link-bypass engine; supported platforms resolve
- *    via the authorised provider; unsupported platforms are refused honestly.
+ *  - Links are handled by the shared universal intake engine: known platforms resolve
+ *    via the authorised provider; external links are read for title/artist metadata
+ *    (SSRF-guarded, size-capped, timeout-bound) and searched across licensed sources.
+ *    No link is ever rejected outright.
  *  - Payment/donation payloads are strictly validated before invoice creation.
  *  - All copy text is preserved from the original implementation.
  */
@@ -20,14 +22,13 @@ import { escHtml, rateLimit, safeUrl } from "@/lib/security";
 import { getSetting, render } from "@/lib/settings";
 import { ffmpegAvailable } from "@/services/audio";
 import { cancelDownload, cancelUserJobs, enqueueDownload, userHistory } from "@/services/downloads";
-import { getAdapter } from "@/providers/registry";
 import { upsertProviderTrack } from "@/services/tracks";
 import { applySuccessfulPayment, createInvoice, invoiceBody, PaymentError, validatePreCheckout } from "@/services/payments";
 import { searchTracks } from "@/services/search";
 import { getTrack, popularTracks } from "@/services/tracks";
 import { downloadsToday, getUserPlan, isAdminUser, setUserState, upsertTelegramUser, type TgFrom, dailyLimitFor } from "@/services/users";
 import { answerCallback, editMessage, isNotModified, sendMessage, tg, type Keyboard } from "./telegram";
-import { parseInput, normalizeQuery, resolveLinkToTrack } from "@/lib/link-bypass";
+import { normalizeQuery, resolveExternalLink } from "@/lib/link-bypass";
 
 /** Max donation amount, mirrors the admin UI bounds (Stars). */
 const MAX_DONATION = 100_000;
@@ -225,33 +226,38 @@ async function screenTrack(ctx: Ctx, id: number) {
 /* ---------------------------------------------------------- link parsing */
 
 /**
- * Resolve a supported source link through the authorised provider behind it.
- * Unsupported platforms are refused honestly — we never download from a
- * platform that does not grant us permission.
+ * Universal link intake: NEVER reject a link.
+ * - Known, configured source → resolve through the authorised provider.
+ * - Any other link → extract title/artist via metadata fetch (SSRF-guarded,
+ *   size-capped, timeout-bound) → search licensed sources.
+ * - Metadata failure → URL-slug-derived query.
+ * The platform's media is never fetched or downloaded.
  * Returns true when the message was handled (never falls through to search).
  */
 async function handleLink(ctx: Ctx, text: string): Promise<boolean> {
-  const input = parseInput(text);
-  if (input.kind === "unsupported-link") {
-    await sendMessage(
-      ctx.chatId,
-      "This link can't be used here — we only offer music from openly-licensed sources. Search by the song title instead (e.g. \"lofi piano\").",
-      [[{ text: "🔎 Search", callback_data: "menu:search" }]],
-    );
+  const outcome = await resolveExternalLink(text).catch((e) => {
+    log("warn", "bot", "Link resolution failed unexpectedly", { error: e instanceof Error ? e.message : String(e) });
+    return null;
+  });
+  if (!outcome || outcome.kind === "query") return false; // plain text → normal search path
+  if (outcome.kind === "track" && outcome.track) {
+    const saved = await upsertProviderTrack(outcome.track);
+    await screenTrack(ctx, saved.id);
     return true;
   }
-  if (input.kind !== "link") return false; // plain text → caller searches
-  if (input.platform && input.externalId && getAdapter(input.platform)?.isConfigured()) {
-    const t = await resolveLinkToTrack(input).catch(() => null);
-    if (t) {
-      const saved = await upsertProviderTrack(t);
-      await screenTrack(ctx, saved.id);
+  if (outcome.kind === "search" && outcome.query) {
+    const note = outcome.degraded
+      ? `🔗 We couldn't read that link directly — searching licensed sources for <b>${escHtml(outcome.query)}</b> instead.`
+      : outcome.meta
+        ? `🔗 Reading <b>${escHtml(outcome.meta.title)}</b>${outcome.meta.artist ? ` — ${escHtml(outcome.meta.artist)}` : ""}`
+        : `🔗 Searching licensed sources for <b>${escHtml(outcome.query)}</b>`;
+    await sendMessage(ctx.chatId, note, [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
+    return runSearch(ctx, outcome.query).then(() => true).catch((e) => {
+      log("warn", "bot", "Link search fallback failed", { error: e instanceof Error ? e.message : String(e) });
       return true;
-    }
+    });
   }
-  const label = input.platform === "jamendo" ? "Jamendo" : input.platform === "audius" ? "Audius" : "archive.org";
-  await sendMessage(ctx.chatId, `We couldn't read that ${label} link. Search by the song title instead.`, [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
-  return true;
+  return false;
 }
 
 async function actionDownload(ctx: Ctx, trackId: number, quality: string, cbId: string) {
@@ -437,15 +443,12 @@ async function handleMessage(m: TgMessage) {
     if (fn) return fn(ctx);
     return void (await sendMessage(m.chat.id, "Unknown command. Use /help."));
   }
-  // A URL → resolve through the authorised provider behind it (never through third-party downloaders).
-  const input = parseInput(m.text);
-  if (input.kind === "unsupported-link" || input.kind === "link") {
-    const handled = await handleLink(ctx, m.text).catch((e) => {
-      log("warn", "bot", "Link handling failed unexpectedly", { error: e instanceof Error ? e.message : String(e) });
-      return true;
-    });
-    if (handled) return;
-  }
+  // A URL → universal intake: provider-direct, metadata-derived search, or slug fallback. Never refuse.
+  const handled = await handleLink(ctx, m.text).catch((e) => {
+    log("warn", "bot", "Link handling failed unexpectedly", { error: e instanceof Error ? e.message : String(e) });
+    return true;
+  });
+  if (handled) return;
   const q = normalizeQuery(m.text);
   if (q.length < 2) return void (await sendMessage(m.chat.id, "Please send at least 2 characters to search."));
   return runSearch(ctx, q);

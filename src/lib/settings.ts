@@ -47,7 +47,7 @@ export const DEFAULTS = {
   "bot.announcement": { enabled: false, text: "" },
   "bot.notifications": { premiumExpiryReminder: true, welcomeOnStart: true },
   "bot.donation": { enabled: true, amounts: [25, 50, 100, 250, 500] as number[], thankYou: "Thank you for supporting us!" },
-  "app.features": { allowWebGuest: true, maintenance: false, resultLimit: 15 },
+  "app.features": { allowWebGuest: true, maintenance: false, resultLimit: 15, downloadsEnabled: true, fallbackEnabled: true },
 };
 
 export type SettingKey = keyof typeof DEFAULTS;
