@@ -65,7 +65,7 @@ interface Ctx {
   editId?: number;
 }
 
-const PAGE = 5;
+const PAGE = 4;
 
 /* ----------------------------------------------------------------- helpers */
 
@@ -125,9 +125,27 @@ const navRow = async (back = "menu:main"): Promise<Keyboard[number]> => {
   return [{ text: b.back, callback_data: back }, { text: b.menu, callback_data: "menu:main" }];
 };
 
-function trackLine(t: Track, i?: number): string {
-  const meta = [t.album ? escHtml(t.album) : null, formatDuration(t.durationSec), t.sourceQuality ? escHtml(t.sourceQuality) : null, escHtml(t.provider)].filter(Boolean).join(" • ");
-  return `${i !== undefined ? `<b>${i}.</b> ` : ""}<b>${escHtml(t.title)}</b> — ${escHtml(t.artist)}${t.downloadable ? "" : "  (listen only)"}\n     ${meta}`;
+/** Step-by-step search step: number badge, bold title, clean meta line, license status. */
+export function stepLine(t: Track, i: number): string {
+  const meta = [t.album ? escHtml(t.album) : null, formatDuration(t.durationSec), t.sourceQuality ? escHtml(t.sourceQuality) : null, escHtml(t.provider)].filter(Boolean).join("  •  ");
+  const status = t.downloadable ? (t.fileHash ? "⚡ instant" : "⬇ downloadable") : "listen only";
+  return `<b>${i}.</b> 🎵 <b>${escHtml(t.title)}</b> — ${escHtml(t.artist)}${t.downloadable ? "" : "  (listen only)"}\n    <i>${meta} • ${status}</i>`;
+}
+
+/** Footer block shown at the bottom of a search page (album / source / count summary). */
+export function footerLine(list: Track[], total: number, page: number, pages: number, query: string): string {
+  const albumTracks = list.filter((t) => t.album && t.artist);
+  const albumKey = albumTracks.length ? `${albumTracks[0].album}||${albumTracks[0].artist}` : null;
+  if (albumKey && albumTracks.length >= 2 && albumTracks.every((t) => `${t.album}||${t.artist}` === albumKey)) {
+    const album = albumTracks[0].album!;
+    const artist = albumTracks[0].artist;
+    const tracks = albumTracks.length;
+    const totalSec = albumTracks.reduce((s, t) => s + (t.durationSec ?? 0), 0);
+    const dev = [...new Set(albumTracks.map((t) => t.provider))].join(" · ");
+    return `<b>📀 Album — ${escHtml(album)}</b>\n<i>${escHtml(artist)}  •  ${tracks} track${tracks === 1 ? "" : "s"}  •  ${formatDuration(totalSec)}  •  ${escHtml(dev)}</i>`;
+  }
+  const sources = [...new Set(list.map((t) => t.provider))].join(" · ");
+  return `<i>Page ${page + 1}/${pages}  •  ${total} result${total === 1 ? "" : "s"}  •  ${escHtml(sources)}</i>`;
 }
 
 /* ----------------------------------------------------------------- screens */
@@ -160,14 +178,17 @@ async function screenResults(ctx: Ctx, ids: number[], query: string, page: numbe
   const rows = slice.length ? await db.select().from(tracks).where(inArray(tracks.id, slice)) : [];
   const byId = new Map(rows.map((r) => [r.id, r]));
   const list = slice.map((id) => byId.get(id)).filter(Boolean) as Track[];
-  const text =
-    `🔎 <b>Results for “${escHtml(query)}”</b> (${p + 1}/${pages})\n\n` +
-    list.map((t, i) => trackLine(t, i + 1)).join("\n\n") +
-    "\n\n<i> = listen/open only (license does not allow download)</i>";
-  const kb: Keyboard = [list.map((t, i) => ({ text: String(i + 1), callback_data: `trk:${t.id}` }))];
+  const header =
+    `🔎 <b>Results for “${escHtml(query)}”</b>\n<i>Page ${p + 1}/${pages} — ${ids.length} match${ids.length === 1 ? "" : "es"}</i>`;
+  const steps = list.map((t, i) => stepLine(t, p * PAGE + i + 1)).join("\n\n");
+  const footer = footerLine(list, ids.length, p, pages, query);
+  const text = `${header}\n\n${steps}\n\n${footer}`;
+  const kb: Keyboard = [
+    list.map((t, i) => ({ text: `${p * PAGE + i + 1}. ${t.title}`.slice(0, 40), callback_data: `trk:${t.id}` })),
+  ];
   const nav: Keyboard[number] = [];
-  if (p > 0) nav.push({ text: "Prev", callback_data: `sp:${p - 1}` });
-  if (p < pages - 1) nav.push({ text: "Next", callback_data: `sp:${p + 1}` });
+  if (p > 0) nav.push({ text: "⬅️ Prev", callback_data: `sp:${p - 1}` });
+  if (p < pages - 1) nav.push({ text: "Next ➡️", callback_data: `sp:${p + 1}` });
   if (nav.length) kb.push(nav);
   kb.push(await navRow());
   await show(ctx, text, kb);
@@ -231,8 +252,12 @@ async function screenTrack(ctx: Ctx, id: number) {
  * - Any other link → extract title/artist via metadata fetch (SSRF-guarded,
  *   size-capped, timeout-bound) → search licensed sources.
  * - Metadata failure → URL-slug-derived query.
- * The platform's media is never fetched or downloaded.
- * Returns true when the message was handled (never falls through to search).
+ *
+ * Requirement: a link routes straight into FAST automatic inbox delivery —
+ * no intermediate search results list. For external links the best licensed
+ * match is picked automatically (best downloadable track) and queued for
+ * delivery; everything is sent as a single live status card that moves
+ * search → "Inbox delivery started".
  */
 async function handleLink(ctx: Ctx, text: string): Promise<boolean> {
   const outcome = await resolveExternalLink(text).catch((e) => {
@@ -242,22 +267,64 @@ async function handleLink(ctx: Ctx, text: string): Promise<boolean> {
   if (!outcome || outcome.kind === "query") return false; // plain text → normal search path
   if (outcome.kind === "track" && outcome.track) {
     const saved = await upsertProviderTrack(outcome.track);
-    await screenTrack(ctx, saved.id);
-    return true;
+    return autoDeliverLink(ctx, saved, { source: "link" });
   }
   if (outcome.kind === "search" && outcome.query) {
     const note = outcome.degraded
-      ? `🔗 We couldn't read that link directly — searching licensed sources for <b>${escHtml(outcome.query)}</b> instead.`
+      ? `🔗 Couldn't read that link — searching licensed sources for <b>${escHtml(outcome.query)}</b>…`
       : outcome.meta
-        ? `🔗 Reading <b>${escHtml(outcome.meta.title)}</b>${outcome.meta.artist ? ` — ${escHtml(outcome.meta.artist)}` : ""}`
-        : `🔗 Searching licensed sources for <b>${escHtml(outcome.query)}</b>`;
-    await sendMessage(ctx.chatId, note, [[{ text: "🔎 Search", callback_data: "menu:search" }]]);
-    return runSearch(ctx, outcome.query).then(() => true).catch((e) => {
-      log("warn", "bot", "Link search fallback failed", { error: e instanceof Error ? e.message : String(e) });
+        ? `🔗 Reading <b>${escHtml(outcome.meta.title)}</b>${outcome.meta.artist ? ` — ${escHtml(outcome.meta.artist)}` : ""}…`
+        : `🔗 Searching licensed sources for <b>${escHtml(outcome.query)}</b>…`;
+    const wait = await sendMessage(ctx.chatId, note);
+    const { tracks: found } = await searchTracks(outcome.query, { limit: 8 }).catch(() => ({ tracks: [] as Track[], errors: [] as string[] }));
+    const downloadable = found.filter((t) => t.downloadable && !t.hidden);
+    if (downloadable.length) return autoDeliverLink(ctx, downloadable[0], { source: "link", wait, note });
+    if (found.length) {
+      const t = found[0];
+      const source = safeUrl(t.sourceUrl);
+      const kb: Keyboard = source ? [[{ text: "Open source", url: source }], await navRow()] : [await navRow()];
+      await editMessage(
+        ctx.chatId,
+        wait.message_id,
+        `<b>${escHtml(t.title)}</b> — ${escHtml(t.artist)}\nFound in licensed sources, but this track is not available for download (license/source allows listen only).`,
+        kb,
+      );
       return true;
-    });
+    }
+    await editMessage(ctx.chatId, wait.message_id, `<b>No licensed match found</b> for <b>${escHtml(outcome.query)}</b>. Try different keywords.`, [await navRow()]);
+    return true;
   }
   return false;
+}
+
+/**
+ * Fast automatic inbox delivery: enqueue the track and attach the live status
+ * message to the job. The worker delivers the file into this chat. Never shows
+ * an intermediate list. Returns true when handled.
+ */
+async function autoDeliverLink(ctx: Ctx, track: Track, opts: { source: "bot" | "link" | "miniapp"; wait?: { message_id: number }; note?: string }): Promise<boolean> {
+  const wait = opts.wait ?? (await sendMessage(ctx.chatId, `🔗 ${escHtml(track.title)} — ${escHtml(track.artist)}`));
+  const res = await enqueueDownload({ user: ctx.user, track, quality: ctx.user.quality, source: "bot", chatId: ctx.chatId, statusMessageId: wait.message_id }).catch((e) => {
+    log("warn", "bot", "Auto-delivery enqueue failed", { error: e instanceof Error ? e.message : String(e) });
+    return { ok: false, code: "enqueue_failed", message: "Could not queue that download." } as const;
+  });
+  if (!res.ok) {
+    const kb: Keyboard = res.code === "daily_limit" ? [[{ text: "Go Premium", callback_data: "menu:premium" }]] : [[{ text: "Menu", callback_data: "menu:main" }]];
+    await editMessage(ctx.chatId, wait.message_id, `🔗 <b>Couldn't deliver that link.</b>\n${escHtml(res.message)}`, kb).catch(() => undefined);
+    return true;
+  }
+  if (res.existing) {
+    // Re-attach the live status message to the already-running job.
+    await db.update(downloads).set({ statusMessageId: wait.message_id, chatId: ctx.chatId }).where(eq(downloads.id, res.job.id)).catch(() => undefined);
+  }
+  const quality = res.job.quality === "original" ? "Original" : res.job.quality === "192" ? "MP3 192 kbps" : res.job.quality === "320" ? "MP3 320 kbps" : res.job.quality === "128" ? "MP3 128 kbps" : res.job.quality;
+  await editMessage(
+    ctx.chatId,
+    wait.message_id,
+    opts.note ? `${opts.note}\n\n<b>Inbox delivery started</b>\n<b>${escHtml(track.title)}</b> — ${escHtml(track.artist)}${track.album ? `\n${escHtml(track.album)}` : ""}\n${escHtml(track.provider)}  •  ${quality}  •  position ${res.position || 1}` : `<b>Inbox delivery started</b>\n<b>${escHtml(track.title)}</b> — ${escHtml(track.artist)}${track.album ? `\n${escHtml(track.album)}` : ""}\n${escHtml(track.provider)}  •  ${quality}  •  position ${res.position || 1}`,
+    [[{ text: "Cancel", callback_data: `cx:${res.job.id}` }], await navRow()],
+  ).catch(() => undefined);
+  return true;
 }
 
 async function actionDownload(ctx: Ctx, trackId: number, quality: string, cbId: string) {
