@@ -10,14 +10,19 @@ function num(v: string | undefined, d: number): number {
   return Number.isFinite(n) ? n : d;
 }
 
+/** Env values often arrive with stray whitespace/newlines or wrapping quotes when pasted into a dashboard. */
+function clean(v: string | undefined): string {
+  return (v ?? "").trim().replace(/^(["'`])([\s\S]*)\1$/, "$2").trim();
+}
+
 export function cfg() {
   const e = process.env;
   const appUrl = (e.APP_URL || (e.RAILWAY_PUBLIC_DOMAIN ? `https://${e.RAILWAY_PUBLIC_DOMAIN}` : "")).replace(/\/+$/, "");
   return {
     nodeEnv: e.NODE_ENV || "development",
-    botToken: e.TELEGRAM_BOT_TOKEN || "",
+    botToken: clean(e.TELEGRAM_BOT_TOKEN),
     botUsername: (e.TELEGRAM_BOT_USERNAME || "").replace(/^@/, ""),
-    webhookSecret: e.TELEGRAM_WEBHOOK_SECRET || "",
+    webhookSecret: clean(e.TELEGRAM_WEBHOOK_SECRET),
     appUrl,
     sessionSecret: e.SESSION_SECRET || "",
     adminUsername: e.ADMIN_USERNAME || "",
