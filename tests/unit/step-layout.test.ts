@@ -12,7 +12,7 @@ const base = (): Track =>
     createdAt: new Date(), updatedAt: new Date(),
   }) as Track;
 
-describe("stepLine — the step-by-step search card", () => {
+describe("stepLine — the step-by-step search item", () => {
   it("numbers every step and bolds the title", () => {
     const line = stepLine(base(), 1);
     expect(line).toContain("<b>1.</b>");
@@ -20,22 +20,22 @@ describe("stepLine — the step-by-step search card", () => {
     expect(line).toContain("Lo-Fi Collective");
   });
 
-  it("shows album/duration/quality/provider with gaps", () => {
+  it("shows artist and duration, with no source/uploader spam", () => {
     const line = stepLine(base(), 1);
-    expect(line).toContain("lofi sunset");
     expect(line).toContain("4:03");
-    expect(line).toContain("320 kbps");
-    expect(line).toContain("jamendo");
+    expect(line).not.toContain("jamendo");
+    expect(line).not.toContain("320 kbps");
+    expect(line).not.toContain("lofi sunset");
+    expect(line).not.toContain("downloadable");
+    expect(line).not.toContain("listen only");
   });
 
-  it("marks instant tracks", () => {
-    const line = stepLine({ ...base(), fileHash: "abc" } as Track, 2);
-    expect(line).toContain("⚡ instant");
-  });
-
-  it("marks non-downloadable tracks as listen-only", () => {
-    const line = stepLine({ ...base(), downloadable: false } as Track, 3);
-    expect(line).toContain("listen only");
+  it("truncates a long title with an ellipsis", () => {
+    const t = { ...base(), title: "A Really Really Long Song Title That Overflows The Limited Cell Space Here" } as Track;
+    const line = stepLine(t, 2);
+    expect(line).toContain("…");
+    const titlePart = line.split("\n")[0];
+    expect(titlePart.length).toBeLessThan(80);
   });
 
   it("escapes HTML in titles/artists", () => {
@@ -55,18 +55,31 @@ describe("footerLine — search footer", () => {
     expect(out).toContain("Album — lofi sunset");
     expect(out).toContain("Lo-Fi Collective");
     expect(out).toContain("2 tracks");
-    expect(out).toContain("jamendo");
   });
 
-  it("falls back to page/source summary when albums differ", () => {
+  it("returns empty (no sources, no paging info) when albums differ", () => {
     const list = [
       { ...base(), id: 1 } as Track,
       { ...base(), id: 2, album: "other", artist: "Other Artist", provider: "audius" } as Track,
     ];
     const out = footerLine(list, 7, 0, 2, "lofi");
-    expect(out).toContain("Page 1/2");
-    expect(out).toContain("7 results");
-    expect(out).toContain("jamendo");
-    expect(out).toContain("audius");
+    expect(out).not.toContain("Page");
+    expect(out).not.toContain("results");
+    expect(out).not.toContain("jamendo");
+    expect(out).not.toContain("audius");
+  });
+
+  it("shows the 🔈 Preview note only when every track on the page is listen-only", () => {
+    const listenOnly = [
+      { ...base(), id: 1, downloadable: false } as Track,
+      { ...base(), id: 2, downloadable: false } as Track,
+    ];
+    const out = footerLine(listenOnly, 2, 0, 1, "lofi");
+    expect(out).toContain("🔈 Preview");
+    const mixed = [
+      { ...base(), id: 1, downloadable: true } as Track,
+      { ...base(), id: 2, downloadable: false } as Track,
+    ];
+    expect(footerLine(mixed, 2, 0, 1, "lofi")).not.toContain("🔈 Preview");
   });
 });

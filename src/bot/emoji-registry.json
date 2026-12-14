@@ -1,0 +1,74 @@
+{
+  "point_down": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udc47"
+  },
+  "search": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udd0e"
+  },
+  "lock": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udd12"
+  },
+  "collect": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udccb"
+  },
+  "target": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83c\udfaf"
+  },
+  "globe": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83c\udf0d"
+  },
+  "block": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udeab"
+  },
+  "rights": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udd10"
+  },
+  "close": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\u274c"
+  },
+  "audio_quality": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udd0a"
+  },
+  "music": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83c\udfb5"
+  },
+  "heart": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\u2764\ufe0f"
+  },
+  "premium": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udc8e"
+  },
+  "open": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83d\udcf1"
+  },
+  "home": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\ud83c\udfe0"
+  },
+  "back": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\u25c0\ufe0f"
+  },
+  "prev": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\u2b05\ufe0f"
+  },
+  "next": {
+    "custom_emoji_id": "",
+    "unicode_fallback": "\u27a1\ufe0f"
+  }
+}

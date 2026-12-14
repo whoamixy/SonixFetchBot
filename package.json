@@ -7,7 +7,9 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --config vitest.unit.config.mts"
+    "test": "vitest run --config vitest.unit.config.mts",
+    "preview:screens": "tsx --tsconfig scripts/tsconfig.preview.json scripts/preview-screens.ts",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
   },
   "dependencies": {
     "dotenv": "17.3.1",
@@ -21,6 +23,7 @@
     "react-dom": "19.2.6"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@tailwindcss/postcss": "4.1.17",
     "@types/node": "22.19.15",
     "@types/pg": "8.18.0",

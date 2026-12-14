@@ -195,8 +195,15 @@ describe("admin management features", () => {
     const premium = plans.find((p: any) => p.key === "premium");
     const upd = await admin.put("plans/premium", { ...premium, dailyLimit: 250, priceStars: 400 }, cookie);
     expect(upd.json).toMatchObject({ dailyLimit: 250, priceStars: 400 });
-    expect((await admin.put("plans/premium", { ...premium, dailyLimit: -1 }, cookie)).status).toBe(400);
+    // Premium plans may pass -1 = unlimited (the free plan stays limited, see the check below).
+    const unlimited = await admin.put("plans/premium", { ...premium, dailyLimit: -1, priceStars: 400 }, cookie);
+    expect(unlimited.status).toBe(200);
+    expect(unlimited.json.dailyLimit).toBe(-1);
+    // Out-of-range values are rejected.
+    expect((await admin.put("plans/premium", { ...premium, dailyLimit: 999_999 }, cookie)).status).toBe(400);
     const free = plans.find((p: any) => p.key === "free");
+    expect((await admin.put("plans/free", { ...free, dailyLimit: 1 }, cookie)).status).toBe(200);
+    expect((await admin.put("plans/free", { ...free, dailyLimit: -1 }, cookie)).status).toBe(400);
     expect((await admin.put("plans/free", { ...free, priceStars: 999 }, cookie)).json.priceStars).toBe(0);
   });
 
