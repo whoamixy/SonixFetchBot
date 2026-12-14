@@ -23,7 +23,10 @@ export async function registerWebhook(): Promise<string> {
   const c = cfg();
   if (!c.botToken) throw new Error("TELEGRAM_BOT_TOKEN is not set");
   if (!c.appUrl.startsWith("https://")) throw new Error("APP_URL must be a public https URL");
-  if (!/^[A-Za-z0-9_-]{16,256}$/.test(c.webhookSecret)) throw new Error("TELEGRAM_WEBHOOK_SECRET must be 16–256 chars of A-Z a-z 0-9 _ -");
+  if (!/^[A-Za-z0-9_-]{16,256}$/.test(c.webhookSecret)) throw new Error(
+      `TELEGRAM_WEBHOOK_SECRET is ${c.webhookSecret ? `invalid (length ${c.webhookSecret.length}; allowed: A-Z a-z 0-9 _ - only, 16–256 chars; no spaces, quotes, "=", "+" or "/")` : "not set"}. ` +
+        "Set it in Railway Variables, e.g. generate one with: openssl rand -base64 48 | tr -dc 'A-Za-z0-9_-' | head -c 32",
+    );
   const url = `${c.appUrl}/api/telegram/webhook`;
   await tg("setWebhook", { url, secret_token: c.webhookSecret, allowed_updates: WEBHOOK_ALLOWED_UPDATES, max_connections: 40 });
   await tg("setMyCommands", { commands: BOT_COMMANDS });
