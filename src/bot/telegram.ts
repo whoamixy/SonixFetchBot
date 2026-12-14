@@ -65,10 +65,30 @@ export function tgUpload<T = any>(method: string, params: Record<string, unknown
   return call<T>(method, fd);
 }
 
-export type KbButton = { text: string; callback_data?: string; url?: string; web_app?: { url: string } };
+export type KbButton = {
+  text: string;
+  callback_data?: string;
+  url?: string;
+  web_app?: { url: string };
+  /**
+   * Bot API InlineKeyboardButton.style — "danger" (red), "success" (green) or "primary" (blue).
+   * Raw passthrough; set only on the buttons the redesign marks as danger (General/Downloads label rows).
+   */
+  style?: "danger" | "success" | "primary";
+  /**
+   * Bot API InlineKeyboardButton.icon_custom_emoji_id.
+   * Only works for bots that bought Fragment extra usernames / the Telegram Premium
+   * owner — never set it with an invented ID. See src/bot/emoji.ts.
+   */
+  icon_custom_emoji_id?: string;
+};
 export type Keyboard = KbButton[][];
 
 export const markup = (kb?: Keyboard) => (kb ? { reply_markup: { inline_keyboard: kb } } : {});
+
+/** Edit ONLY the keyboard of an existing message (toggles) — never touches the text. Not treated as an error when nothing changed. */
+export const editKeyboard = (chatId: number, messageId: number, kb: Keyboard) =>
+  tg("editMessageReplyMarkup", { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: kb } });
 
 export const sendMessage = (chatId: number, text: string, kb?: Keyboard, extra: Record<string, unknown> = {}) =>
   tg<{ message_id: number }>("sendMessage", { chat_id: chatId, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...markup(kb), ...extra });

@@ -40,6 +40,20 @@ export function InboxTab() {
         )}
       </SettingsGroup>
 
+      <SettingsGroup group="privacy.updatedAt" title="Privacy policy" blurb="Shown as the italic Last updated line on the /privacy screen (admin-editable)." settings={settings} onSaved={reload}>
+        {(v: any, save: (v: any) => void) => (
+          <Field label="Last updated (ISO date)">
+            <input
+              type="date"
+              className={inputCls}
+              value={v.value ?? ""}
+              max={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => save({ ...v, value: e.target.value })}
+            />
+          </Field>
+        )}
+      </SettingsGroup>
+
       <SettingsGroup group="bot.buttons" title="Inbox buttons" blurb="Button labels used across bot inbox messages." settings={settings} onSaved={reload}>
         {(v: any, save: (v: any) => void) => (
           <div className="grid gap-2 sm:grid-cols-2">
