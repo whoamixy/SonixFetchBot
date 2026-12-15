@@ -24,7 +24,13 @@ export function log(level: LogLevel, category: LogCategory, message: string, met
   const line = JSON.stringify({ t: new Date().toISOString(), level, category, message, ...(safe ? { meta: safe } : {}) });
   if (process.env.LOG_STDOUT !== "false") (level === "error" ? console.error : console.log)(line);
   if (level === "debug") return;
-  db.insert(logs)
-    .values({ level, category, message: message.slice(0, 1000), meta: safe ?? null })
-    .catch(() => undefined);
+  // Best-effort persistence. log() runs in boot/error paths that must NEVER throw
+  // synchronously (instrumentation hook, webhook catch, worker heartbeats): an absent or
+  // misconfigured DATABASE_URL must not crash the server. stdout already got the line.
+  try {
+    const q = db.insert(logs).values({ level, category, message: message.slice(0, 1000), meta: safe ?? null });
+    void Promise.resolve(q).catch(() => undefined);
+  } catch {
+    /* swallow: stdout already emitted the line */
+  }
 }

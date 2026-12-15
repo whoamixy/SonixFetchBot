@@ -11,9 +11,18 @@ const globalForDb = globalThis as typeof globalThis & {
   __arenaNextJsPostgresqlPool?: Pool;
 };
 
+/** Env values often arrive with stray whitespace/newlines or wrapping quotes when pasted into a dashboard — same treatment as the rest of config. */
+function normalizeDatabaseUrl(v: string | undefined): string {
+  if (!v) return "";
+  const s = v.trim();
+  const m = s.match(/^(["'`])([\s\S]*)\1$/);
+  if (m) return m[2].trim();
+  return s;
+}
+
 function getPool(): Pool {
   if (globalForDb.__arenaNextJsPostgresqlPool) return globalForDb.__arenaNextJsPostgresqlPool;
-  const databaseUrl = process.env.DATABASE_URL;
+  const databaseUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
   if (!databaseUrl) throw new Error("DATABASE_URL is required");
   const pool = new Pool({ connectionString: databaseUrl });
   pool.on("error", () => undefined); // idle-client errors are logged by callers; never crash the process

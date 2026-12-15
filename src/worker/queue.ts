@@ -105,12 +105,18 @@ export async function expirePremiums(): Promise<number> {
 }
 
 async function heartbeat() {
-  const value = { instance: INSTANCE, at: new Date().toISOString(), active: state.active, processed: state.processed, concurrency: cfg().workerConcurrency, startedAt: new Date(state.startedAt).toISOString() };
-  await db
-    .insert(settings)
-    .values({ key: `worker.${INSTANCE}`, value })
-    .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } })
-    .catch(() => undefined);
+  // Best-effort heartbeat: never rejects into the timer — an absent/unreachable DB must not
+  // become an unhandled rejection that takes the process down.
+  try {
+    const value = { instance: INSTANCE, at: new Date().toISOString(), active: state.active, processed: state.processed, concurrency: cfg().workerConcurrency, startedAt: new Date(state.startedAt).toISOString() };
+    await db
+      .insert(settings)
+      .values({ key: `worker.${INSTANCE}`, value })
+      .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } })
+      .catch(() => undefined);
+  } catch {
+    /* swallow: silent heartbeat degradation */
+  }
 }
 
 /** Bounded wait: resolves when the active job count reaches 0 (or maxWaitMs elapses). */
