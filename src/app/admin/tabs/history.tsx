@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, cx, Card, Loading, ErrorBox, Pill, fmtDate, statusTone } from "../lib";
+import { adm, useLoad, cx, Card, Loading, ErrorBox, Pill, fmtDate, statusTone, notify, ConfirmButton } from "../lib";
 
 export function HistoryTab() {
   const [status, setStatus] = useState("");
@@ -11,9 +11,10 @@ export function HistoryTab() {
   const cancel = async (id: number) => {
     try {
       await adm(`downloads/${id}/cancel`, { method: "POST" });
+      notify("Download cancelled");
       reload();
     } catch (e: any) {
-      alert(e.message);
+      notify(e.message, "error");
     }
   };
 
@@ -68,7 +69,7 @@ export function HistoryTab() {
                     <td className="px-2 py-2.5 text-xs text-mute whitespace-nowrap">{fmtDate(row.job.createdAt)}</td>
                     <td className="px-2 py-2.5">
                       {(row.job.status === "queued" || row.job.status === "processing") && (
-                        <button type="button" onClick={() => cancel(row.job.id)} className="text-xs text-mute hover:text-bad">Cancel</button>
+                        <ConfirmButton label="Cancel" confirmLabel="Cancel?" onConfirm={() => cancel(row.job.id)} />
                       )}
                     </td>
                   </tr>

@@ -1,13 +1,16 @@
 # Test report
 
-Command: `npx vitest run` (Vitest 5, Node 22). Tests run against a **dedicated `app_test` PostgreSQL database** that is dropped, re-created and migrated from `drizzle/*.sql` in `tests/global-setup.ts`; files run sequentially (`fileParallelism:false`), every DB-backed file starts with `freshDb()` (truncate + re-seed + cache reset). Telegram is replaced with an injectable fake transport; storage/temp directories are per-run temp dirs; audio fixtures are generated in-process (valid PCM WAV) and served from local HTTP servers. No test touches the network except the opt-in live file.
+Commands: `npm test` (Vitest 5 unit suite) and `npm run test:integration` (integration suite, in-process PGlite aliased over `@/db`). Unit tests are pure and need no database; the integration config runs the same DB-backed suites against an in-process WASM Postgres; files run sequentially (`fileParallelism:false`), every DB-backed file starts with `freshDb()` (truncate + re-seed + cache reset). Telegram is replaced with an injectable fake transport; storage/temp directories are per-run temp dirs; audio fixtures are generated in-process (valid PCM WAV) and served from local HTTP servers. No test touches the network except the opt-in live file.
 
-## Result at delivery
+## Result
 ```
-Test Files  8 passed | 1 skipped (9)
-     Tests  139 passed | 3 skipped (142)      (skipped = opt-in LIVE_TESTS)
+npm test (unit)              Test Files  7 passed (7)   ·  Tests  82 passed (82)
+npm run test:integration     Test Files  9 passed | 1 skipped (10)
+                            Tests  149 passed | 3 skipped (152)   (skipped = opt-in live checks needing credentials)
+npm run typecheck           0 errors
+npm run build               exit 0
 ```
-Also green at delivery: `next typegen`, `tsc --noEmit`, `next build`, and the platform `build_and_start` health check.
+Also green at delivery: `next build`, and the live `/admin` → HTTP 200 smoke check against the production build.
 
 ## Coverage by requirement
 | Requirement | File | What is verified |

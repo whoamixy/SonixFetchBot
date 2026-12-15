@@ -7,14 +7,11 @@
 <meta name="theme-color" content="#0A0A0B">
 <title>Melodia</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap&family=JetBrains+Mono:wght@500;600" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{color-scheme:dark;--sb:max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))}
 html,body{margin:0;height:100%;background:#0A0A0B;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-body{color:#F5F5F6;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;font-synthesis:none;font-variant-numeric:tabular-nums;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+body{color:#F5F5F6;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;font-synthesis:none;font-variant-numeric:tabular-nums;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .app{height:100vh;height:-webkit-fill-available;height:100dvh;height:var(--tg-viewport-stable-height,100dvh);max-width:520px;margin:0 auto;display:flex;flex-direction:column;background:#0A0A0B;padding:max(env(safe-area-inset-top,0px),calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))) 0 0}
 .sc{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 .sc::-webkit-scrollbar{display:none}
@@ -55,12 +52,12 @@ button.rw{width:100%;text-align:left;color:inherit;border-radius:0}
 
 .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 button{font:inherit;color:inherit;background:none;border:0;padding:0}
-.mo{font-family:'JetBrains Mono',monospace}
+.mo{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .lb{font-size:11px;font-weight:600;letter-spacing:.12em;color:#9A9AA2;text-transform:uppercase}
 .mu{color:#9A9AA2}
 .cd{background:#17171A;border:1px solid #2B2B30;border-radius:18px}
 .gp{background:#17171A;border:1px solid #2B2B30;border-radius:16px;overflow:hidden}
-.pl{display:inline-block;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#B4B4BB;border:1px solid #2E2E33;border-radius:8px;padding:4px 8px;background:#0E0E10}
+.pl{display:inline-block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#B4B4BB;border:1px solid #2E2E33;border-radius:8px;padding:4px 8px;background:#0E0E10}
 .pl.pr{color:#E3B04F;border-color:#7A5E26;border-radius:99px;background:none}
 .pl.lm{color:#B8D65B;border-color:#4D5F26}
 .h1{font-size:30px;font-weight:700;letter-spacing:-.03em;line-height:1.1;margin:10px 0 0}
@@ -138,7 +135,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0}
 .toast.ok span{background:#15170F;border-color:#4D5F26;color:#B8D65B}
 .toast.err span{background:#1C1517;border-color:#5B2B30;color:#FF8A8A}
 .step{display:flex;gap:10px;align-items:flex-start;padding:10px 4px}
-.step .n{flex:none;width:24px;height:24px;border-radius:8px;background:#17171A;border:1px solid #2B2B30;color:#9A9AA2;font-size:12px;font-weight:700;display:grid;place-items:center;font-family:'JetBrains Mono',monospace}
+.step .n{flex:none;width:24px;height:24px;border-radius:8px;background:#17171A;border:1px solid #2B2B30;color:#9A9AA2;font-size:12px;font-weight:700;display:grid;place-items:center;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .step.on .n{background:#B8D65B;border-color:#B8D65B;color:#0A0A0B}
 .muted{color:#9A9AA2;font-size:13px}
 .hidden{display:none!important}

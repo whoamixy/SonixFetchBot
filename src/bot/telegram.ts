@@ -48,13 +48,11 @@ async function call<T>(method: string, body: Record<string, unknown> | FormData,
   throw new TelegramError(r.description ?? "Telegram API error", r.error_code ?? 0, r.parameters?.retry_after);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function tg<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return call<T>(method, params);
 }
 
 /** Multipart upload (audio files). `file` is sent under field name `field`. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function tgUpload<T = any>(method: string, params: Record<string, unknown>, field: string, file: Blob, filename: string): Promise<T> {
   const fd = new FormData();
   for (const [k, v] of Object.entries(params)) {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, Toggle, inputCls, Field, statusTone } from "../lib";
+import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, inputCls, Field, notify } from "../lib";
 
 export function PreferencesTab() {
   const { data: settings, error, loading, reload } = useLoad<any>("settings");
@@ -43,7 +43,7 @@ export function PreferencesTab() {
             <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-bg2 p-3.5">
               <div>
                 <p className="text-sm font-medium">Donations enabled</p>
-                <p className="text-xs text-mute">Allow users to send TreStars donations via the donation button.</p>
+                <p className="text-xs text-mute">Allow users to send Stars donations via the donation button.</p>
               </div>
               <button type="button" role="switch" aria-checked={!!v.enabled} onClick={() => save({ ...v, enabled: !v.enabled })} className="tgl" data-on={!!v.enabled}>
                 <span className="tgl-thumb" />
@@ -105,10 +105,12 @@ function Group({ group, title, blurb, settings, save: onSaved, children }: {
     try {
       await adm(`settings/${group}`, { method: "PUT", body: draft });
       setMsg("Saved ✓");
+      notify("Saved");
       setDraft(null);
       onSaved();
     } catch (e: any) {
       setMsg(e.message);
+      notify(e.message, "error");
     } finally {
       setTimeout(() => setMsg(""), 4000);
       setBusy(false);

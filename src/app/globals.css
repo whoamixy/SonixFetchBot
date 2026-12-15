@@ -6,8 +6,8 @@
    is self-contained) and the Admin Panel.
    ============================================================ */
 @theme {
-  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   /* Surfaces */
   --color-bg: #0a0a0b;
@@ -107,4 +107,18 @@ input, textarea, select { font-family: inherit; font-size: 16px; }
 /* ---------------------------------------------------------------- reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *, button { transition: none !important; animation: none !important; }
+}
+
+/* ---------------------------------------------------------------- toasts */
+.toast { animation: toastIn 0.28s var(--ease-push) both; }
+@keyframes toastIn {
+  from { transform: translateY(12px) scale(0.97); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+/* ---------------------------------------------------------------- tables */
+@media (max-width: 768px) {
+  /* Keep tables fully legible on phones: horizontal scroll inside the card,
+     never page-level overflow. */
+  .overflow-x-auto { -webkit-overflow-scrolling: touch; }
 }

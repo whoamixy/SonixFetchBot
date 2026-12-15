@@ -1,37 +1,39 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, Pill, inputCls, fmtDate, fmtBytes } from "../lib";
+import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, Pill, inputCls, fmtDate, fmtBytes, notify, ConfirmButton, useDebounced } from "../lib";
 
 export function FileManagementTab() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
-  const { data, error, loading, reload } = useLoad<any>(`tracks?q=${encodeURIComponent(q)}&page=${page}`);
+  const dq = useDebounced(q, 300);
+  const { data, error, loading, reload } = useLoad<any>(`tracks?q=${encodeURIComponent(dq.trim())}&page=${page}`);
 
   const toggleHidden = async (id: number, hidden: boolean) => {
     try {
       await adm(`tracks/${id}`, { method: "PATCH", body: { hidden } });
+      notify(hidden ? "Track hidden" : "Track restored");
       reload();
     } catch (e: any) {
-      alert(e.message);
+      notify(e.message, "error");
     }
   };
   const deleteTrack = async (id: number) => {
-    if (!confirm("Delete this archived track and its file? This is irreversible.")) return;
     try {
       await adm(`tracks/${id}`, { method: "DELETE" });
+      notify("Track deleted");
       reload();
     } catch (e: any) {
-      alert(e.message);
+      notify(e.message, "error");
     }
   };
   const releaseFile = async (id: number) => {
-    if (!confirm("Release the archived file (keep the track record)?")) return;
     try {
       await adm(`tracks/${id}/file`, { method: "DELETE" });
+      notify("File released (track record kept)");
       reload();
     } catch (e: any) {
-      alert(e.message);
+      notify(e.message, "error");
     }
   };
 
@@ -44,7 +46,7 @@ export function FileManagementTab() {
   return (
     <div className="flex flex-col gap-4">
       <Card title="Archived tracks" right={<p className="text-xs text-mute">{total} track{total === 1 ? "" : "s"}</p>}>
-        <input className={cx(inputCls, "mb-3 max-w-xs")} placeholder="Search archived tracks" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+        <input className={cx(inputCls, "mb-3 max-w-xs")} placeholder="Search archived tracks" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} aria-label="Search archived tracks" />
         {!items.length ? (
           <p className="py-6 text-center text-sm text-mute">Nothing in the archive</p>
         ) : (
@@ -59,9 +61,9 @@ export function FileManagementTab() {
                   </p>
                 </div>
                 <Pill tone={t.hidden ? "slate" : "lime"}>{t.hidden ? "hidden" : "visible"}</Pill>
-                <button type="button" onClick={() => toggleHidden(t.id, !t.hidden)} className="text-xs text-mute hover:text-ink">{t.hidden ? "Unhide" : "Hide"}</button>
-                <button type="button" onClick={() => releaseFile(t.id)} className="text-xs text-mute hover:text-bad">Release file</button>
-                <button type="button" onClick={() => deleteTrack(t.id)} className="text-xs text-bad">Delete</button>
+                <Btn small onClick={() => toggleHidden(t.id, !t.hidden)}>{t.hidden ? "Unhide" : "Hide"}</Btn>
+                <ConfirmButton label="Release file" confirmLabel="Release?" onConfirm={() => releaseFile(t.id)} className="text-xs" />
+                <ConfirmButton label="Delete" confirmLabel="Delete?" onConfirm={() => deleteTrack(t.id)} className="text-xs" />
               </li>
             ))}
           </ul>

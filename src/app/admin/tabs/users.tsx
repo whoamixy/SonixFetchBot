@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { adm, useLoad, cx, Stat, Card, Loading, ErrorBox, Btn, Pill, inputCls, Field, fmtDate, statusTone } from "../lib";
+import { useState } from "react";
+import { adm, useLoad, cx, Stat, Card, Loading, ErrorBox, Btn, Pill, inputCls, Field, fmtDate, statusTone, notify, useDebounced } from "../lib";
 import { X } from "lucide-react";
 
 type UserRow = any;
@@ -9,9 +9,10 @@ type UserRow = any;
 export function UsersTab() {
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
+  const dq = useDebounced(q, 300);
   const [filter, setFilter] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
-  const url = `users?page=${page}&q=${encodeURIComponent(q)}${filter ? `&filter=${filter}` : ""}`;
+  const url = `users?page=${page}&q=${encodeURIComponent(dq.trim())}${filter ? `&filter=${filter}` : ""}`;
   const { data, error, loading, reload } = useLoad<any>(url);
 
   const pageSize = data?.pageSize ?? 25;
@@ -28,7 +29,7 @@ export function UsersTab() {
 
       <Card title="Users">
         <div className="mb-3 flex flex-wrap gap-2">
-          <input className={cx(inputCls, "max-w-xs")} placeholder="Search name, @username or Telegram ID" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+          <input className={cx(inputCls, "max-w-xs")} placeholder="Search name, @username or Telegram ID" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} aria-label="Search users" />
           <select className={cx(inputCls, "max-w-[220px]")} value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }}>
             <option value="">All users</option>
             <option value="premium">Premium</option>
@@ -85,10 +86,11 @@ function UserDetail({ userId, onChanged, onClose }: { userId: number; onChanged:
     setBusy(true);
     try {
       await adm(`users/${userId}`, { method: "PATCH", body });
+      notify("User updated");
       onChanged();
       await reload();
     } catch (e: any) {
-      alert(e.message);
+      notify(e.message, "error");
     } finally {
       setBusy(false);
     }
@@ -146,8 +148,10 @@ function UserDetail({ userId, onChanged, onClose }: { userId: number; onChanged:
         </div>
       </div>
 
-      {reason !== undefined && (
-        <p className="mt-3 text-xs text-mute">Reason is required when restricting: <input className={inputCls} placeholder="reason" value={reason} onChange={(e) => setReason(e.target.value)} /></p>
+      {u.status !== "restricted" && (
+        <Field label="Restriction reason" hint="Required when restricting this user.">
+          <input className={inputCls} placeholder="reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
       )}
 
       {data.downloads?.length > 0 && (
