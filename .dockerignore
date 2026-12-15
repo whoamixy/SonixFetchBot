@@ -8,3 +8,6 @@ storage
 tests
 docs
 *.zip
+# Dev/QA-only screen preview (renders bot screens locally; imports tests/, not needed in the image)
+scripts/preview-screens.ts
+scripts/tsconfig.preview.json
