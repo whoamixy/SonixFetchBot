@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, Pill, inputCls, Field, statusTone } from "../lib";
+import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, Pill, inputCls, Field, notify } from "../lib";
 
 export function SearchTab() {
   const { data: providers, error, loading, reload } = useLoad<any>("providers");
@@ -30,9 +30,11 @@ function ProviderCard({ provider, onSaved }: { provider: any; onSaved: () => voi
     try {
       await adm(`providers/${provider.key}`, { method: "PATCH", body: { enabled: config.enabled, priority: Number(config.priority) } });
       setMsg("Saved ✓");
+      notify("Provider saved");
       onSaved();
     } catch (e: any) {
       setMsg(e.message);
+      notify(e.message, "error");
     } finally {
       setTimeout(() => setMsg(""), 4000);
       setBusy(false);
@@ -45,8 +47,10 @@ function ProviderCard({ provider, onSaved }: { provider: any; onSaved: () => voi
     try {
       const r = await adm(`providers/${provider.key}/test`, { method: "POST" });
       setTestResult(r.ok ? `OK — ${r.latencyMs ?? "?"} ms` : `Failed — ${r.error ?? "unknown"}`);
+      notify(r.ok ? "Provider test OK" : `Provider test failed — ${r.error ?? "unknown"}`, r.ok ? "ok" : "error");
     } catch (e: any) {
       setTestResult(`Failed — ${e.message}`);
+      notify(`Provider test failed — ${e.message}`, "error");
     } finally {
       setBusy(false);
     }

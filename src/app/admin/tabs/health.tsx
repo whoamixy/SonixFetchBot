@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, Pill } from "../lib";
+import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, Pill, notify } from "../lib";
 
 export function HealthTab() {
   const { data: system, error: sysErr, loading: sysLoading, reload: sysReload } = useLoad<any>("system", 30000);
@@ -15,9 +15,11 @@ export function HealthTab() {
     try {
       await adm("system/webhook", { method: "POST", body: { action } });
       setWebhookMsg(action === "register" ? "Webhook registered ✓" : "Webhook deleted ✓");
+      notify(action === "register" ? "Webhook registered" : "Webhook deleted");
       sysReload();
     } catch (e: any) {
       setWebhookMsg(e.message);
+      notify(e.message, "error");
     } finally {
       setTimeout(() => setWebhookMsg(""), 5000);
       setBusy(false);
@@ -30,9 +32,11 @@ export function HealthTab() {
     try {
       const r = await adm("system/cleanup", { method: "POST" });
       setWebhookMsg(`Cleanup done — ${r.tmpRemoved} tmp, ${r.archiveRemoved} archive`);
+      notify(`Cleanup done — ${r.tmpRemoved} tmp, ${r.archiveRemoved} archive`);
       sysReload();
     } catch (e: any) {
       setWebhookMsg(e.message);
+      notify(e.message, "error");
     } finally {
       setTimeout(() => setWebhookMsg(""), 5000);
       setBusy(false);

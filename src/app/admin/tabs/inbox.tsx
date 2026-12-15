@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, inputCls, Field } from "../lib";
+import { adm, useLoad, cx, Card, Loading, ErrorBox, Btn, inputCls, Field, notify } from "../lib";
 
 const TEXT_KEYS = ["welcome", "help", "about", "privacy", "terms", "premiumIntro", "donateIntro", "supportInfo"] as const;
 const BUTTON_KEYS = ["search", "popular", "recent", "library", "quality", "premium", "donate", "settings", "help", "about", "miniapp", "back", "menu"] as const;
@@ -73,7 +73,9 @@ export function InboxTab() {
               <li key={`${item}-${i}`} className="flex items-center gap-1 rounded-lg border border-line bg-bg2 px-2.5 py-1.5 text-xs">
                 <span className="font-mono text-mute">{i + 1}</span>
                 <span>{item}</span>
-                <button type="button" aria-label={`Remove ${item}`} className="ml-1 text-mute hover:text-bad" onClick={() => save({ ...v, items: v.items.filter((_: any, j: number) => j !== i) })}>×</button>
+                <button type="button" aria-label={`Move ${item} earlier`} disabled={i === 0} className="grid h-6 w-6 place-items-center text-mute hover:text-ink disabled:opacity-30" onClick={() => { const items = [...v.items]; [items[i - 1], items[i]] = [items[i], items[i - 1]]; save({ ...v, items }); }}>↑</button>
+                <button type="button" aria-label={`Move ${item} later`} disabled={i === (v.items ?? []).length - 1} className="grid h-6 w-6 place-items-center text-mute hover:text-ink disabled:opacity-30" onClick={() => { const items = [...v.items]; [items[i], items[i + 1]] = [items[i + 1], items[i]]; save({ ...v, items }); }}>↓</button>
+                <button type="button" aria-label={`Remove ${item}`} className="ml-1 grid h-6 w-6 place-items-center text-mute hover:text-bad" onClick={() => save({ ...v, items: v.items.filter((_: any, j: number) => j !== i) })}>×</button>
               </li>
             ))}
             <li className="flex items-center gap-1">
@@ -110,10 +112,12 @@ function SettingsGroup({ group, title, blurb, settings, onSaved, children }: {
     try {
       await adm(`settings/${group}`, { method: "PUT", body: draft });
       setMsg("Saved ✓");
+      notify("Saved");
       setDraft(null);
       onSaved();
     } catch (e: any) {
       setMsg(e.message);
+      notify(e.message, "error");
     } finally {
       setTimeout(() => setMsg(""), 4000);
       setBusy(false);

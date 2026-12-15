@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, Stat, Card, Loading, ErrorBox, Pill, fmtDate, inputCls, statusTone } from "../lib";
+import { adm, useLoad, Stat, Card, Loading, ErrorBox, Pill, fmtDate, inputCls, statusTone, notify, ConfirmButton } from "../lib";
 
 export function SubscriptionTab() {
   const { data, error, loading, reload } = useLoad<any>("users?filter=premium&page=1");
@@ -15,12 +15,12 @@ export function SubscriptionTab() {
   const payments = pdata?.items ?? [];
 
   const refund = async (id: number) => {
-    if (!confirm("Refund this payment? This is irreversible.")) return;
     try {
       await adm(`payments/${id}/refund`, { method: "POST" });
+      notify("Payment refunded");
       preload();
     } catch (e: any) {
-      alert(e.message);
+      notify(e.message, "error");
     }
   };
 
@@ -46,7 +46,7 @@ export function SubscriptionTab() {
                   <p className="text-xs text-mute">plan {u.plan}</p>
                 </div>
                 <Pill tone="green">premium until {u.premiumUntil ? new Date(u.premiumUntil).toLocaleDateString() : "—"}</Pill>
-                <button type="button" onClick={() => doRevoke(u.id)} className="text-xs text-mute hover:text-bad">Revoke</button>
+                <ConfirmButton label="Revoke" confirmLabel="Revoke?" onConfirm={() => doRevoke(u.id)} />
               </li>
             ))}
           </ul>
@@ -93,11 +93,8 @@ export function SubscriptionTab() {
                       <Pill tone={statusTone(row.p.status)}>{row.p.status}</Pill>
                     </td>
                     <td className="px-2 py-2.5">
-                      {row.p.status === "paid" && row.p.kind === "premium" && (
-                        <button type="button" onClick={() => refund(row.p.id)} className="text-xs text-mute hover:text-bad">Refund</button>
-                      )}
-                      {row.p.status === "paid" && row.p.kind === "donation" && (
-                        <button type="button" onClick={() => refund(row.p.id)} className="text-xs text-mute hover:text-bad">Refund</button>
+                      {row.p.status === "paid" && (
+                        <ConfirmButton label="Refund" confirmLabel="Refund?" onConfirm={() => refund(row.p.id)} />
                       )}
                     </td>
                   </tr>
@@ -111,12 +108,12 @@ export function SubscriptionTab() {
   );
 
   async function doRevoke(userId: number) {
-    if (!confirm("Revoke premium for this user?")) return;
     try {
       await adm(`users/${userId}`, { method: "PATCH", body: { revokePremium: true } });
+      notify("Premium revoked");
       reload();
     } catch (e: any) {
-      alert(e.message);
+      notify(e.message, "error");
     }
   }
 }

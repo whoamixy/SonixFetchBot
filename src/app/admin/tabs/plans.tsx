@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adm, useLoad, cx, Stat, Card, Loading, ErrorBox, Btn, Pill, inputCls, Field } from "../lib";
+import { adm, useLoad, cx, Stat, Card, Loading, ErrorBox, Btn, Pill, inputCls, Field, notify } from "../lib";
 
 export function PlansTab() {
   const { data, error, loading, reload } = useLoad<any>("plans");
@@ -48,9 +48,11 @@ function PlanCard({ plan, onSaved }: { plan: any; onSaved: () => void }) {
       };
       await adm(`plans/${plan.key}`, { method: "PUT", body });
       setMsg("Saved ✓");
+      notify("Plan saved");
       onSaved();
     } catch (e: any) {
       setMsg(e.message);
+      notify(e.message, "error");
     } finally {
       setTimeout(() => setMsg(""), 4000);
       setBusy(false);

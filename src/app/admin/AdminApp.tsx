@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BarChart3, BookUser, Gauge, Inbox, KeyRound, MessagesSquare, Settings2, ShieldCheck, Users, Wrench, LogOut, RefreshCw } from "lucide-react";
-import { adm, useLoad, cx, Btn, Pill } from "./lib";
+import { adm, useLoad, cx, Btn, ToastViewport } from "./lib";
 import { DashboardTab } from "./tabs/dashboard";
 import { UsersTab } from "./tabs/users";
 import { PlansTab } from "./tabs/plans";
@@ -33,7 +33,26 @@ type Me = { admin: { id: number; username: string; role: string } | null; needsS
 
 export default function AdminApp() {
   const [session, setSession] = useState<Me | null>(null);
-  const [section, setSection] = useState<Section>("dashboard");
+  const [section, setSection] = useState<Section>(() => {
+    if (typeof window === "undefined") return "dashboard";
+    const id = window.location.hash.replace(/^#\//, "") as Section;
+    return SECTIONS.some((s) => s.id === id) ? id : "dashboard";
+  });
+
+  // Keep the URL hash as the source of truth for the active section (back-button friendly).
+  useEffect(() => {
+    const onHash = () => {
+      const id = window.location.hash.replace(/^#\//, "") as Section;
+      if (SECTIONS.some((s) => s.id === id)) setSection(id);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const go = useCallback((id: Section) => {
+    setSection(id);
+    window.history.replaceState(null, "", `#/${id}`);
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -79,6 +98,7 @@ export default function AdminApp() {
           </div>
         </div>
       </header>
+      <ToastViewport />
 
       <div className="mx-auto flex max-w-[1400px] gap-5 px-4 py-6 lg:px-6">
         {/* sidebar */}
@@ -87,7 +107,7 @@ export default function AdminApp() {
             {SECTIONS.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
-                onClick={() => setSection(id)}
+                onClick={() => go(id)}
                 className={cx(
                   "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition",
                   section === id ? "bg-lime/15 font-semibold text-lime" : "text-mute hover:bg-surface2 hover:text-ink",
@@ -102,11 +122,11 @@ export default function AdminApp() {
 
         {/* mobile nav */}
         <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/90 backdrop-blur lg:hidden" aria-label="Admin sections">
-          <div className="scroll-y flex gap-1 overflow-x-auto px-2 py-2 no-scrollbar">
+          <div className="scroll-y flex touch-pan-x items-center gap-1 overflow-x-auto px-2 py-2 no-scrollbar">
             {SECTIONS.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
-                onClick={() => setSection(id)}
+                onClick={() => go(id)}
                 className={cx(
                   "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition",
                   section === id ? "bg-lime/15 text-lime" : "text-mute",

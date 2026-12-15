@@ -1,5 +1,5 @@
 {
-  "name": "nextjs-postgresql-template",
+  "name": "sonixfetchbot",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -36,5 +36,7 @@
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
     "vitest": "^5.1.2"
-  }
+  },
+  "description": "Melodia \u2014 Telegram music platform: bot, web app, Mini App, admin dashboard, worker",
+  "version": "1.0.0"
 }

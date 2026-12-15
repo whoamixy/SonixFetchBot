@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 /* -------------------------------------------------- adm (admin API client) */
 
@@ -20,27 +20,31 @@ export function useLoad<T = any>(path: string | null, refreshMs = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // Monotonic request id: only the latest in-flight load may write state,
+  // so stale responses can never overwrite fresh ones (path changes, refresh ticks).
+  const reqId = useRef(0);
   const load = useCallback(async () => {
     if (!path) return;
+    const id = ++reqId.current;
     try {
-      setData(await adm<T>(path));
+      const res = await adm<T>(path);
+      if (id !== reqId.current) return;
+      setData(res);
       setError(null);
     } catch (e: any) {
+      if (id !== reqId.current) return;
       setError(e.message);
     } finally {
-      setLoading(false);
+      if (id === reqId.current) setLoading(false);
     }
   }, [path]);
   useEffect(() => {
     if (!path) return;
-    let cancelled = false;
-    const tick = async () => {
-      if (!cancelled) await load();
-    };
-    void tick();
-    if (!refreshMs) return () => { cancelled = true; };
-    const t = setInterval(() => void tick(), refreshMs);
-    return () => { cancelled = true; clearInterval(t); };
+    let active = true;
+    const tick = () => { if (active) void load(); };
+    tick();
+    const t = refreshMs ? setInterval(tick, refreshMs) : undefined;
+    return () => { active = false; if (t) clearInterval(t); };
   }, [load, refreshMs, path]);
   return { data, error, loading, reload: load };
 }
@@ -209,3 +213,106 @@ export function ToggleRow({ label, hint, on, onChange, disabled }: { label: stri
     </div>
   );
 }
+
+/* -------------------------------------------------- debounce + feedback */
+
+/** Debounced string query (avoids firing a request per keystroke). */
+export function useDebounced(value: string, delay = 300): string {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return v;
+}
+
+/* ------------------------------------------------------ toast notifications */
+
+export interface Toast {
+  id: number;
+  message: string;
+  tone: "ok" | "error";
+}
+
+type Listener = (t: Toast) => void;
+
+/** Environment-free toast dispatcher: any tab can fire `notify(...)` without wiring props. */
+export function notify(message: string, tone: "ok" | "error" = "ok") {
+  window.dispatchEvent(new CustomEvent("admin-toast", { detail: { id: Date.now() + Math.random(), message, tone } }));
+}
+
+export function useToast(): (message: string, tone?: "ok" | "error") => void {
+  const show = useCallback((message: string, tone: "ok" | "error" = "ok") => notify(message, tone), []);
+  return show;
+}
+
+/** Lightweight toast container — mount once in AdminApp. Renders nothing when empty. */
+export function ToastViewport() {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  useEffect(() => {
+    const listener = (e: Event) => {
+      const t = (e as CustomEvent<Toast>).detail;
+      setToasts((cur) => [...cur.slice(-4), t]);
+      setTimeout(() => setToasts((cur) => cur.filter((x) => x.id !== t.id)), 3500);
+    };
+    window.addEventListener("admin-toast", listener);
+    return () => window.removeEventListener("admin-toast", listener);
+  }, []);
+  if (!toasts.length) return null;
+  return (
+    <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-full max-w-sm flex-col gap-2 print:hidden">
+      {toasts.map((t) => (
+        <div key={t.id} role="status" aria-live="polite" className={cx("toast pointer-events-auto flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm shadow-lg", t.tone === "ok" ? "border-lime/30 bg-surface text-ink" : "border-bad/40 bg-surface text-bad")}>
+          <span className={cx("h-2 w-2 shrink-0 rounded-full", t.tone === "ok" ? "bg-lime" : "bg-bad")} />
+          <span className="min-w-0 break-words">{t.message}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------- two-step confirmation */
+
+/**
+ * Reusable two-step confirm button: first press arms it ("Confirm?"), second executes.
+ * Prevents accidental double-clicks on destructive actions and removes the need for
+ * blocking `confirm()` modals (which the admin must never trigger repeatedly).
+ */
+export function ConfirmButton({ label, confirmLabel = "Confirm?", onConfirm, className = "", tone = "danger" }: { label: string; confirmLabel?: string; onConfirm: () => void | Promise<void>; className?: string; tone?: "danger" | "default" }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  const arm = () => {
+    setArmed(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setArmed(false), 3000);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        if (!armed) { arm(); return; }
+        if (timerRef.current) clearTimeout(timerRef.current);
+        setArmed(false);
+        setBusy(true);
+        try {
+          await onConfirm();
+        } finally {
+          setBusy(false);
+        }
+      }}
+      disabled={busy}
+      className={cx(
+        "text-xs transition-colors",
+        tone === "danger" ? (armed ? "text-bad underline" : "text-mute hover:text-bad") : (armed ? "text-amber underline" : "text-mute hover:text-ink"),
+        className,
+      )}
+    >
+      {busy ? "…" : armed ? confirmLabel : label}
+    </button>
+  );
+}
+
