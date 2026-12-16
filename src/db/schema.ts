@@ -246,7 +246,7 @@ export const broadcasts = pgTable("broadcasts", {
   id: serial("id").primaryKey(),
   text: text("text").notNull(),
   audience: text("audience").notNull().default("all"), // all | premium | free | active
-  status: text("status").notNull().default("draft"), // draft | sending | done | cancelled
+  status: text("status").notNull().default("draft"), // draft | sending | done | cancelled (a draft with run_at set is scheduled)
   total: integer("total").notNull().default(0),
   sent: integer("sent").notNull().default(0),
   failed: integer("failed").notNull().default(0),
@@ -254,6 +254,7 @@ export const broadcasts = pgTable("broadcasts", {
   cursor: integer("cursor").notNull().default(0),
   createdBy: text("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  runAt: timestamp("run_at", { withTimezone: true }),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 });

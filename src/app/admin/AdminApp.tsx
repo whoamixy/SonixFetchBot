@@ -1,193 +1,280 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { BarChart3, BookUser, Gauge, Inbox, KeyRound, MessagesSquare, Settings2, ShieldCheck, Users, Wrench, LogOut, RefreshCw } from "lucide-react";
-import { adm, useLoad, cx, Btn, ToastViewport } from "./lib";
-import { DashboardTab } from "./tabs/dashboard";
-import { UsersTab } from "./tabs/users";
-import { PlansTab } from "./tabs/plans";
-import { SubscriptionTab } from "./tabs/subscriptions";
-import { InboxTab } from "./tabs/inbox";
-import { SearchTab } from "./tabs/search";
-import { PreferencesTab } from "./tabs/preferences";
-import { HistoryTab } from "./tabs/history";
-import { FileManagementTab } from "./tabs/files";
-import { HealthTab } from "./tabs/health";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "./admin.css";
+import { Icon, ToastViewport, guardActive, notify, SkeletonCard, Btn } from "./lib/ui";
+import { adm, can, type AuthSession, type Me } from "./lib/api";
+import HomeView from "./views/HomeView";
+import UsersView from "./views/UsersView";
+import ContentView from "./views/ContentView";
+import ArchiveView from "./views/ArchiveView";
+import MoreView from "./views/MoreView";
+import BroadcastView from "./views/BroadcastView";
+import PlansView from "./views/PlansView";
+import PaymentsView from "./views/PaymentsView";
+import WorkersView from "./views/WorkersView";
+import LogsView from "./views/LogsView";
+import ConfigView from "./views/ConfigView";
+import AdminsView from "./views/AdminsView";
+import SettingsView from "./views/SettingsView";
 
-type Section = "dashboard" | "users" | "plans" | "subscriptions" | "inbox" | "search" | "preferences" | "history" | "files" | "health";
+/* ------------------------------------------------------------ router */
 
-const SECTIONS: { id: Section; label: string; icon: any }[] = [
-  { id: "dashboard", label: "Overview", icon: Gauge },
-  { id: "users", label: "Users & Free limits", icon: Users },
-  { id: "plans", label: "Premium plans", icon: ShieldCheck },
-  { id: "subscriptions", label: "Subscriptions", icon: KeyRound },
-  { id: "inbox", label: "Message inbox", icon: Inbox },
-  { id: "search", label: "Search & engine", icon: BookUser },
-  { id: "preferences", label: "Bot settings", icon: Settings2 },
-  { id: "history", label: "Download history", icon: MessagesSquare },
-  { id: "files", label: "Archiving & files", icon: Wrench },
-  { id: "health", label: "Health & logs", icon: BarChart3 },
+const ROUTES = new Set(["home", "users", "content", "updates", "more", "broadcast", "plans", "payments", "workers", "logs", "config", "admins", "settings"]);
+const MAIN_TABS = new Set(["home", "users", "content", "updates", "more"]);
+const TAB_FOR_VIEW: Record<string, string> = { broadcast: "content", plans: "more", payments: "more", workers: "more", logs: "more", config: "more", admins: "more", settings: "more" };
+
+const ICONS: Record<string, string> = {
+  home: "home", users: "users", content: "content", updates: "updates", more: "more", broadcast: "broadcast",
+  plans: "plans", payments: "payments", workers: "workers", logs: "logs", config: "flags", admins: "admins", settings: "settings",
+};
+
+const SIDEBAR: { label: string; items: { path: string; title: string; icon: string }[] }[] = [
+  {
+    label: "Overview",
+    items: [
+      { path: "home", title: "Home", icon: "home" },
+      { path: "users", title: "Users", icon: "users" },
+      { path: "updates", title: "Updates", icon: "updates" },
+    ],
+  },
+  {
+    label: "Money",
+    items: [
+      { path: "plans", title: "Premium plans", icon: "plans" },
+      { path: "payments", title: "Payments", icon: "payments" },
+    ],
+  },
+  {
+    label: "Content",
+    items: [
+      { path: "broadcast", title: "Broadcast", icon: "broadcast" },
+      { path: "content/texts", title: "Bot texts", icon: "texts" },
+      { path: "content/buttons", title: "Buttons and menus", icon: "more" },
+      { path: "content/emoji", title: "Emoji pack", icon: "emoji" },
+      { path: "content/quality", title: "Audio quality", icon: "quality" },
+    ],
+  },
+  {
+    label: "System",
+    items: [
+      { path: "config", title: "Remote config", icon: "flags" },
+      { path: "workers", title: "Workers", icon: "workers" },
+      { path: "logs", title: "Logs", icon: "logs" },
+      { path: "admins", title: "Admins and roles", icon: "admins" },
+      { path: "settings", title: "Settings", icon: "settings" },
+    ],
+  },
 ];
 
-type Me = { admin: { id: number; username: string; role: string } | null; needsSetup: boolean };
+const MOBILE_TABS = [
+  { id: "home", label: "Home", icon: "home" },
+  { id: "users", label: "Users", icon: "users" },
+  { id: "content", label: "Content", icon: "content" },
+  { id: "updates", label: "Updates", icon: "updates" },
+  { id: "more", label: "More", icon: "more" },
+];
+
+function hashFromLocation(): string {
+  return typeof window === "undefined" ? "#/home" : (window.location.hash || "#/home");
+}
+
+function parseHash(hash: string) {
+  const trimmed = hash.replace(/^#\/?/, "");
+  const [pathPart, queryPart] = trimmed.split("?");
+  const parts = pathPart.split("/").filter(Boolean);
+  const view = parts[0] && ROUTES.has(parts[0]) ? parts[0] : "home";
+  return { view, sub: parts[1], query: new URLSearchParams(queryPart ?? "") };
+}
+
+function currentBase(hash: string): string {
+  const trimmed = hash.replace(/^#\/?/, "");
+  return trimmed.split("?")[0].replace(/\/$/, "");
+}
+
+/* ------------------------------------------------------------- shell */
+
+type SessionState =
+  | { status: "loading" }
+  | ({ status: "authed" } & AuthSession)
+  | { status: "anon"; needsSetup: boolean };
 
 export default function AdminApp() {
-  const [session, setSession] = useState<Me | null>(null);
-  const [section, setSection] = useState<Section>(() => {
-    if (typeof window === "undefined") return "dashboard";
-    const id = window.location.hash.replace(/^#\//, "") as Section;
-    return SECTIONS.some((s) => s.id === id) ? id : "dashboard";
-  });
+  const [session, setSession] = useState<SessionState>({ status: "loading" });
+  const [reloadKey, setReloadKey] = useState(0);
+  const [leavePrompt, setLeavePrompt] = useState<string | null>(null);
+  const [banner, setBanner] = useState(() => (typeof navigator === "undefined" ? false : !navigator.onLine));
+  const [splash, setSplash] = useState(false);
+  const [hash, setHash] = useState("#/home");
+  const hashRef = useRef<string>("#/home");
+  const lastViewRef = useRef<string>("");
 
-  // Keep the URL hash as the source of truth for the active section (back-button friendly).
+  // skeleton/splash timers (reference: 1150ms; skippable by tapping)
   useEffect(() => {
-    const onHash = () => {
-      const id = window.location.hash.replace(/^#\//, "") as Section;
-      if (SECTIONS.some((s) => s.id === id)) setSection(id);
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
-  const go = useCallback((id: Section) => {
-    setSection(id);
-    window.history.replaceState(null, "", `#/${id}`);
+    const t0 = setTimeout(() => setSplash(true), 0);
+    const t = setTimeout(() => setSplash(false), 1150);
+    return () => { clearTimeout(t0); clearTimeout(t); };
   }, []);
 
   const refresh = useCallback(async () => {
     try {
-      const r = await adm<Me>("auth/me");
-      setSession(r);
+      const r = await adm<AuthSession>("auth/me");
+      if (r.admin) setSession({ status: "authed", ...r });
+      else setSession({ status: "anon", needsSetup: !!r.needsSetup });
     } catch {
-      setSession({ admin: null, needsSetup: false });
+      setSession({ status: "anon", needsSetup: false });
     }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    adm<Me>("auth/me")
-      .then((r) => { if (!cancelled) setSession(r); })
-      .catch(() => { if (!cancelled) setSession({ admin: null, needsSetup: false }); });
-    return () => { cancelled = true; };
+    const t = setTimeout(() => void refresh(), 0);
+    return () => clearTimeout(t);
+  }, [refresh]);
+
+  // offline banner
+  useEffect(() => {
+    const onOnline = () => setBanner(false);
+    const onOffline = () => setBanner(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
   }, []);
 
-  if (session === null) return <LoadingScreen />;
-  if (!session.admin) return <LoginScreen needsSetup={session.needsSetup} onDone={refresh} />;
+  // navigation bookkeeping: guard + route re-render + scroll to top
+  useEffect(() => {
+    const onHash = () => {
+      const next = hashFromLocation();
+      const cur = hashRef.current;
+      if (guardActive() && next !== cur) {
+        window.history.replaceState(null, "", cur);
+        setLeavePrompt(next);
+        return;
+      }
+      const viewNow = parseHash(next).view;
+      const viewPrev = parseHash(cur).view;
+      if (viewNow !== viewPrev && viewPrev !== "") window.scrollTo(0, 0);
+      hashRef.current = next;
+      setHash(next);
+    };
+    hashRef.current = hashFromLocation();
+    window.addEventListener("hashchange", onHash);
+    queueMicrotask(onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
-  return (
-    <div className="min-h-full bg-bg text-ink">
-      {/* desktop top navigation */}
-      <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur">
-        <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-4 py-3 lg:px-6">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-lime text-bg">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M9 18V6l10-2v12" />
-              <circle cx="7" cy="18" r="2.5" />
-              <circle cx="17" cy="16" r="2.5" />
-            </svg>
-          </div>
-          <div className="leading-tight">
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">Melodia · Admin</p>
-            <p className="text-sm font-semibold">Control room</p>
-          </div>
-          <div className="ml-auto flex items-center gap-2">
-            <AdminUserPill />
-            <Btn onClick={async () => { await adm("auth/logout", { method: "POST", body: {} }); await refresh(); }} tone="ghost" small title="Sign out">
-              <LogOut size={14} />
-            </Btn>
-          </div>
-        </div>
-      </header>
-      <ToastViewport />
+  // beforeunload → let the guard ask
+  useEffect(() => {
+    const onUnload = (e: BeforeUnloadEvent) => { if (guardActive()) e.preventDefault(); };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, []);
 
-      <div className="mx-auto flex max-w-[1400px] gap-5 px-4 py-6 lg:px-6">
-        {/* sidebar */}
-        <aside className="sticky top-[68px] hidden h-fit w-56 shrink-0 self-start overflow-hidden rounded-2xl border border-line bg-surface lg:block">
-          <nav className="scroll-y max-h-[calc(100vh-96px)] overflow-y-auto p-2">
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                onClick={() => go(id)}
-                className={cx(
-                  "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition",
-                  section === id ? "bg-lime/15 font-semibold text-lime" : "text-mute hover:bg-surface2 hover:text-ink",
-                )}
-              >
-                <Icon size={16} />
-                {label}
-              </button>
-            ))}
-          </nav>
-        </aside>
+  // scroll to top when the view actually changes (first mount too)
+  const hashNow = hash;
+  const { view, sub, query } = parseHash(hashNow);
+  const viewPath = view === "content" && sub ? `content/${sub}` : view;
+  useEffect(() => {
+    if (lastViewRef.current !== viewPath) {
+      lastViewRef.current = viewPath;
+      window.scrollTo(0, 0);
+    }
+  }, [viewPath]);
 
-        {/* mobile nav */}
-        <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/90 backdrop-blur lg:hidden" aria-label="Admin sections">
-          <div className="scroll-y flex touch-pan-x items-center gap-1 overflow-x-auto px-2 py-2 no-scrollbar">
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                onClick={() => go(id)}
-                className={cx(
-                  "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition",
-                  section === id ? "bg-lime/15 text-lime" : "text-mute",
-                )}
-              >
-                <Icon size={14} />
-                {label}
-              </button>
-            ))}
-          </div>
-        </nav>
+  const me: Me | null = session.status === "authed" ? session.admin : null;
+  const activeTab = TAB_FOR_VIEW[view] ?? (MAIN_TABS.has(view) ? view : "more");
 
-        <main className="min-w-0 flex-1 pb-24 lg:pb-6">
-          <SectionHeader section={section} />
-          {section === "dashboard" && <DashboardTab />}
-          {section === "users" && <UsersTab />}
-          {section === "plans" && <PlansTab />}
-          {section === "subscriptions" && <SubscriptionTab />}
-          {section === "inbox" && <InboxTab />}
-          {section === "search" && <SearchTab />}
-          {section === "preferences" && <PreferencesTab />}
-          {section === "history" && <HistoryTab />}
-          {section === "files" && <FileManagementTab />}
-          {section === "health" && <HealthTab />}
+  if (session.status === "loading") {
+    return (
+      <div className="adm">
+        <div className="splash" aria-hidden="true">Melodia<span>.</span></div>
+        <main><SkeletonCard height={92} /><SkeletonCard height={92} /><SkeletonCard height={92} /></main>
+      </div>
+    );
+  }
+
+  if (session.status === "anon") {
+    return (
+      <div className="adm">
+        <main style={{ maxWidth: 420, paddingTop: "18vh", paddingInline: 16 }}>
+          <LoginCard needsSetup={session.needsSetup} onDone={refresh} />
         </main>
+        <ToastViewport />
       </div>
-    </div>
-  );
-}
+    );
+  }
 
-function SectionHeader({ section }: { section: Section }) {
-  const meta = SECTIONS.find((s) => s.id === section)!;
-  const Icon = meta.icon;
   return (
-    <div className="mb-4 flex items-center gap-3">
-      <div className="grid h-10 w-10 place-items-center rounded-xl bg-lime/15 text-lime">
-        <Icon size={20} />
+    <div className="adm">
+      {splash ? <button className="splash" type="button" aria-label="Skip intro" onClick={() => setSplash(false)}>Melodia<span>.</span></button> : null}
+      {banner ? <div className="banner" role="alert">You are offline. Changes cannot be saved.</div> : null}
+      <div className="shell">
+        <aside className="side" aria-label="Modules">
+          <div className="brand">Melodia<span className="lime">.</span></div>
+          {SIDEBAR.map((group) => (
+            <div key={group.label} className="side-group">
+              <div className="label">{group.label}</div>
+              {group.items.map((item) => {
+                const current = currentBase(hashNow) === item.path;
+                return (
+                  <a key={item.path} href={`#/${item.path}`} data-path={item.path} aria-current={current ? "page" : undefined} title={item.title}>
+                    <Icon name={item.icon} />
+                    <span>{item.title}</span>
+                  </a>
+                );
+              })}
+            </div>
+          ))}
+        </aside>
+        <div>
+          <header className="top">
+            <form onSubmit={(e) => { e.preventDefault(); const q = (new FormData(e.currentTarget).get("q")?.toString() ?? "").trim(); window.location.hash = `#/users${q ? `?q=${encodeURIComponent(q)}` : ""}`; }}>
+              <input type="search" name="q" placeholder="Search users…" aria-label="Search users" defaultValue={query.get("q") ?? ""} />
+            </form>
+            <a className="btn icon account" href="#/logs" aria-label="Alerts" title="Alerts"><Icon name="bell" /></a>
+            <a className="btn account" href="#/admins" title={`Signed in as ${me!.username}`}>{me!.username} · {me!.role}</a>
+          </header>
+          <main>
+            <ViewDispatch view={view} sub={sub} query={query} me={me!} reloadKey={`${viewPath}/${reloadKey}`} onReload={() => setReloadKey((n) => n + 1)} />
+          </main>
+        </div>
       </div>
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">{meta.label}</h1>
-        <p className="text-xs text-mute">Direct live control — no nested menus.</p>
-      </div>
+      <nav className="tabs" aria-label="Main">
+        {MOBILE_TABS.map((t) => (
+          <a key={t.id} href={`#/${t.id}`} data-tab={t.id} aria-current={t.id === activeTab ? "page" : undefined}>
+            <Icon name={t.icon} />
+            {t.label}
+          </a>
+        ))}
+      </nav>
+      <ToastViewport />
+      {leavePrompt ? (
+        <dialog open>
+          <form method="dialog" onSubmit={(e) => e.preventDefault()}>
+            <h2 style={{ fontSize: 18 }}>Leave without saving?</h2>
+            <p className="muted">Your unsaved changes will be lost.</p>
+            <div className="grid2">
+              <button type="button" className="btn" onClick={() => setLeavePrompt(null)}>Stay</button>
+              <button type="button" className="btn warn" onClick={() => { const target = leavePrompt; setLeavePrompt(null); window.location.hash = target; }}>Leave</button>
+            </div>
+          </form>
+        </dialog>
+      ) : null}
     </div>
   );
 }
 
-function LoadingScreen() {
-  return (
-    <div className="grid min-h-screen place-items-center bg-bg text-mute">
-      <div className="flex items-center gap-3"><RefreshCw className="animate-spin" size={18} /> Loading</div>
-    </div>
-  );
-}
+/* ------------------------------------------------------------- login */
 
-function LoginScreen({ needsSetup, onDone }: { needsSetup: boolean; onDone: () => void }) {
+function LoginCard({ needsSetup, onDone }: { needsSetup: boolean; onDone: () => void }) {
+  const [mode, setMode] = useState<"login" | "setup">(needsSetup ? "setup" : "login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<"login" | "setup">(needsSetup ? "setup" : "login");
-  const submit = async () => {
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -197,47 +284,54 @@ function LoginScreen({ needsSetup, onDone }: { needsSetup: boolean; onDone: () =
         await adm("auth/login", { method: "POST", body: { username, password } });
       }
       onDone();
-    } catch (e: any) {
-      setError(e.message);
-      if (e.message.toLowerCase().includes("setup already")) setMode("login");
-    } finally {
+    } catch (err: any) {
+      setError(err?.message ?? "Sign in failed");
       setBusy(false);
     }
-  };
+  }
+
   return (
-    <div className="grid min-h-screen place-items-center bg-bg px-4 text-ink">
-      <div className="w-full max-w-sm rounded-3xl border border-line bg-surface2 p-6 shadow-2xl">
-        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-lime text-bg">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M9 18V6l10-2v12" />
-            <circle cx="7" cy="18" r="2.5" />
-            <circle cx="17" cy="16" r="2.5" />
-          </svg>
-        </div>
-        <h1 className="mt-5 text-center text-xl font-bold">{mode === "setup" ? "First-run setup" : "Admin sign in"}</h1>
-        <p className="mt-1 text-center text-sm text-mute">{mode === "setup" ? "Create the first superadmin" : "Restricted to authorized controllers"}</p>
-        <form
-          className="mt-5 flex flex-col gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <input className="rounded-xl border border-line bg-bg2 px-4 py-3 text-base outline-none focus:border-lime" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
-          <input className="rounded-xl border border-line bg-bg2 px-4 py-3 text-base outline-none focus:border-lime" placeholder="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-          {error && <p className="rounded-lg bg-bad/10 px-3 py-2 text-xs text-bad">{error}</p>}
-          <Btn tone="primary" disabled={busy} type="submit">{busy ? "Working…" : mode === "setup" ? "Create superadmin" : "Sign in"}</Btn>
-          {needsSetup && mode === "login" && null}
-        </form>
-        {mode === "login" && needsSetup === false && (
-          <button type="button" onClick={() => setMode("setup")} className="mt-3 text-center text-xs text-mute hover:text-ink">Need first-run setup?</button>
-        )}
-      </div>
-    </div>
+    <form className="card" onSubmit={submit}>
+      <h1>{mode === "setup" ? "Set up your admin" : "Sign in"}</h1>
+      <div className="label">{mode === "setup" ? "First run — create the superadmin" : "Melodia · Admin"}</div>
+      {error && <div className="errors" role="alert">{error}</div>}
+      <label className="field"><span className="label">Username</span>
+        <input type="text" autoComplete="username" required value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+      </label>
+      <label className="field"><span className="label">Password</span>
+        <input type="password" autoComplete={mode === "setup" ? "new-password" : "current-password"} required minLength={mode === "setup" ? 10 : 1} value={password} onChange={(e) => setPassword(e.target.value)} />
+      </label>
+      {mode === "login" && needsSetup && <button type="button" className="chip" onClick={() => setMode("setup")}>Use the setup page instead</button>}
+      <Btn type="submit" tone="primary">{busy ? "…" : mode === "setup" ? "Create account" : "Sign in"}</Btn>
+    </form>
   );
 }
 
-function AdminUserPill() {
-  const { data } = useLoad<any>("auth/me", 60000);
-  return <span className="hidden rounded-full border border-line bg-surface px-3 py-1 text-xs text-mute sm:inline-flex">{data?.admin?.username ?? "Admin"}</span>;
+/* ---------------------------------------------------------- view dispatch */
+
+function ViewDispatch({ view, sub, query, me, reloadKey, onReload }: {
+  view: string;
+  sub?: string;
+  query: URLSearchParams;
+  me: Me;
+  reloadKey: string;
+  onReload: () => void;
+}) {
+  const canFn = useMemo(() => (perm: string) => can(me.role, perm), [me.role]);
+  switch (view) {
+    case "home": return <HomeView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    case "users": return <UsersView me={me} can={canFn} query={query} sub={sub} reload={onReload} key={reloadKey} />;
+    case "content": return <ContentView me={me} can={canFn} sub={sub} query={query} reload={onReload} key={reloadKey} />;
+    case "updates": return <ArchiveView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    case "more": return <MoreView me={me} can={canFn} key={reloadKey} />;
+    case "broadcast": return <BroadcastView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    case "plans": return <PlansView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    case "payments": return <PaymentsView me={me} can={canFn} sub={sub} reload={onReload} key={reloadKey} />;
+    case "workers": return <WorkersView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    case "logs": return <LogsView me={me} sub={sub} key={reloadKey} />;
+    case "config": return <ConfigView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    case "admins": return <AdminsView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    case "settings": return <SettingsView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+    default: return <HomeView me={me} can={canFn} reload={onReload} key={reloadKey} />;
+  }
 }

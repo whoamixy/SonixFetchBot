@@ -26,7 +26,7 @@ export async function startBroadcast(id: number): Promise<void> {
   const [b] = await db.select().from(broadcasts).where(eq(broadcasts.id, id)).limit(1);
   if (!b || b.status !== "draft") throw new Error("Only draft broadcasts can be started");
   const [{ n }] = await db.select({ n: count() }).from(users).where(audienceFilter(b.audience as Audience));
-  await db.update(broadcasts).set({ status: "sending", total: n, startedAt: new Date() }).where(eq(broadcasts.id, id));
+  await db.update(broadcasts).set({ status: "sending", total: n, runAt: null, startedAt: new Date() }).where(eq(broadcasts.id, id));
 }
 
 let ticking = false;
@@ -37,6 +37,16 @@ export async function tickBroadcasts(): Promise<void> {
   if (ticking) return;
   ticking = true;
   try {
+    // Promote due scheduled drafts into the sending queue (atomic claim per broadcast).
+    const due = await db.select().from(broadcasts)
+      .where(and(eq(broadcasts.status, "draft"), isNotNull(broadcasts.runAt), lte(broadcasts.runAt, new Date())));
+    for (const d of due) {
+      const [{ n }] = await db.select({ n: count() }).from(users).where(audienceFilter(d.audience as Audience));
+      const claimed = await db.update(broadcasts).set({ status: "sending", total: n, runAt: null, startedAt: new Date() })
+        .where(and(eq(broadcasts.id, d.id), eq(broadcasts.status, "draft"))).returning({ id: broadcasts.id });
+      if (claimed.length === 0) continue;
+      log("info", "bot", "Scheduled broadcast started", { broadcastId: d.id });
+    }
     const active = await db.select().from(broadcasts).where(eq(broadcasts.status, "sending"));
     for (const b of active) {
       const batch = await db

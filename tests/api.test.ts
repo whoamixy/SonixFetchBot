@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/db";
-import { adminUsers, broadcasts, downloads, payments, users } from "@/db/schema";
+import { adminUsers, broadcasts, downloads, payments, tracks, users } from "@/db/schema";
 import { DELETE as ADEL, GET as AGET, PATCH as APATCH, POST as APOST, PUT as APUT } from "@/app/api/admin/[...path]/route";
 import { GET as MGET, PATCH as MPATCH, POST as MPOST } from "@/app/api/miniapp/[...path]/route";
 import { POST as WEBHOOK } from "@/app/api/telegram/webhook/route";
@@ -284,6 +284,106 @@ describe("broadcast system", () => {
     expect(r.json.sentTo).toBe(12345);
     expect((await admin.post("broadcasts", { text: "x", audience: "all" }, cookie)).status).toBe(400);
     expect((await admin.post("broadcasts", { text: "long enough", audience: "nobody" }, cookie)).status).toBe(400);
+  });
+});
+
+describe("scheduled broadcasts", () => {
+  it("stores a future runAt and only starts when the time arrives", async () => {
+    const cookie = await makeAdmin("adm", "admin");
+    const future = new Date(Date.now() + 60 * 60_000).toISOString();
+    const r = (await admin.post("broadcasts", { text: "scheduled hello", audience: "all", runAt: future }, cookie)).json;
+    expect(r.status).toBe("draft");
+    expect(r.runAt).toBeTruthy();
+    // ticks do not start a scheduled broadcast yet
+    for (let i = 0; i < 2; i++) await tickBroadcasts();
+    const [b] = await db.select().from(broadcasts).where(eq(broadcasts.id, r.id));
+    expect(b.status).toBe("draft");
+  });
+
+  it("rejects runAts too close or too far in the future", async () => {
+    const cookie = await makeAdmin("adm", "admin");
+    const next30s = new Date(Date.now() + 30_000).toISOString();
+    const next8d = new Date(Date.now() + 8 * 24 * 3600_000).toISOString();
+    expect((await admin.post("broadcasts", { text: "too soon", audience: "all", runAt: next30s }, cookie)).status).toBe(400);
+    expect((await admin.post("broadcasts", { text: "too far", audience: "all", runAt: next8d }, cookie)).status).toBe(400);
+  });
+
+  it("auto-starts scheduled drafts whose runAt has arrived", async () => {
+    const cookie = await makeAdmin("adm", "admin");
+    const [row] = await db
+      .insert(broadcasts)
+      .values({ text: "due now", audience: "all", runAt: new Date(Date.now() - 1000) })
+      .returning();
+    tg.restore();
+    tg = fakeTelegram(() => undefined);
+    await tickBroadcasts();
+    const [b] = await db.select().from(broadcasts).where(eq(broadcasts.id, row.id));
+    // the scheduled draft must have left "draft": it is either still sending or already done
+    expect(b.status).not.toBe("draft");
+    expect(b.runAt).toBeNull();
+  });
+});
+
+describe("jobs: stuck clear + failed retry", () => {
+  async function makeUserAndTrack() {
+    const u = await upsertTelegramUser({ id: 8001, first_name: "Job" });
+    const t = await upsertProviderTrack({
+      provider: "jamendo",
+      externalId: "retry-track-1",
+      title: "Retry track",
+      artist: "Retry artist",
+      durationSec: 120,
+      artworkUrl: null,
+      album: null,
+      license: "CC0",
+      downloadable: true,
+      sourceUrl: "https://example.test/retry",
+      licenseUrl: null,
+      sourceQuality: "MP3",
+    });
+    return { u, t };
+  }
+
+  it("clear-stuck fails only processing jobs with a dead heartbeat", async () => {
+    const cookie = await makeAdmin("adm", "admin");
+    await upsertTelegramUser({ id: 8002, first_name: "Stuck" });
+    const [t] = await db.insert(tracks).values({ provider: "jamendo", externalId: "stuck-1", title: "Stuck", artist: "Stuck", downloadable: true }).returning();
+    const [j1] = await db.insert(downloads).values({ userId: (await db.select().from(users).where(eq(users.telegramId, 8002)))[0].id, trackId: t.id, status: "processing", heartbeatAt: new Date(Date.now() - 3600_000) }).returning();
+    const [j2] = await db.insert(downloads).values({ userId: (await db.select().from(users).where(eq(users.telegramId, 8002)))[0].id, trackId: t.id, status: "processing", heartbeatAt: new Date() }).returning();
+
+    expect((await admin.post("downloads/clear-stuck", { confirm: "WRONG" }, cookie)).status).toBe(400);
+    const r = await admin.post("downloads/clear-stuck", { confirm: "CLEAR" }, cookie);
+    expect(r.status).toBe(200);
+    expect(r.json.cleared).toBe(1);
+    expect((await db.select().from(downloads).where(eq(downloads.id, j1.id)))[0].status).toBe("failed");
+    expect((await db.select().from(downloads).where(eq(downloads.id, j2.id)))[0].status).toBe("processing");
+  });
+
+  it("retries a failed job as a fresh queued job through the same gates", async () => {
+    const cookie = await makeAdmin("adm", "admin");
+    const { u, t } = await makeUserAndTrack();
+    const [j] = await db.insert(downloads).values({ userId: u.id, trackId: t.id, status: "failed", stage: "failed", quality: "original", error: "boom" }).returning();
+    expect((await admin.post(`downloads/${j.id}/retry`, {}, cookie)).status).toBe(200);
+    const rows = await db.select().from(downloads).where(eq(downloads.userId, u.id)).orderBy(desc(downloads.id));
+    expect(rows).toHaveLength(2); // old failed row is never rewritten
+    expect(rows[0].status).toBe("queued");
+    expect(rows[0].trackId).toBe(t.id);
+    // only failed jobs can be retried
+    expect((await admin.post(`downloads/${j.id}/retry`, {}, cookie)).status).toBe(409);
+  });
+});
+
+describe("users: free filter", () => {
+  it("filter=free returns only free-plan users", async () => {
+    const cookie = await makeAdmin("adm", "admin");
+    const free = await upsertTelegramUser({ id: 8101, first_name: "FreeUser" });
+    const prem = await upsertTelegramUser({ id: 8102, first_name: "PremUser" });
+    await db.update(users).set({ plan: "premium", premiumUntil: new Date(Date.now() + 1e9) }).where(eq(users.id, prem.id));
+
+    const all = await admin.get("users?filter=free", cookie);
+    expect(all.json.total).toBe(1);
+    expect(all.json.items.map((u: { id: number }) => u.id)).toContain(free.id);
+    expect(all.json.items.map((u: { id: number }) => u.id)).not.toContain(prem.id);
   });
 });
 

@@ -143,10 +143,22 @@ async function vars(user: User) {
   return { brand: escHtml(b.name), tagline: escHtml(b.tagline), name: escHtml(user.firstName ?? user.username ?? "there") };
 }
 
+/** 24 h premium-expiry reminder, rendered inside the main menu when the admin allows it. */
+function premiumExpiryNotice(user: User, enabled: boolean): string | null {
+  if (!enabled) return null;
+  if (effectivePlanKey(user) === "free" || !user.premiumUntil) return null;
+  const ms = user.premiumUntil.getTime() - Date.now();
+  if (ms <= 0 || ms > 24 * 3600_000) return null;
+  const hours = Math.max(1, Math.ceil(ms / 3600_000));
+  return `\n\n<i>⏳ Your premium expires in ${hours} hour${hours === 1 ? "" : "s"} — on ${user.premiumUntil.toISOString().slice(0, 10)}.</i>`;
+}
+
 async function mainMenu(user: User): Promise<{ text: string; kb: Keyboard }> {
-  const [texts, buttons, menu, ann] = await Promise.all([getSetting("bot.texts"), getSetting("bot.buttons"), getSetting("bot.menu"), getSetting("bot.announcement")]);
-  let text = render(texts.welcome, await vars(user));
+  const [texts, buttons, menu, ann, notif] = await Promise.all([getSetting("bot.texts"), getSetting("bot.buttons"), getSetting("bot.menu"), getSetting("bot.announcement"), getSetting("bot.notifications")]);
+  let text = notif.welcomeOnStart ? render(texts.welcome, await vars(user)) : "Use the menu below to search and download music.";
   if (ann.enabled && ann.text) text += `\n\n ${ann.text}`;
+  const expiry = premiumExpiryNotice(user, notif.premiumExpiryReminder);
+  if (expiry) text += expiry;
   const labels = buttons as Record<string, string>;
   const items = menu.items.filter((k) => labels[k]).map((k) => ({ text: labels[k], callback_data: `v1:menu:${k}` }));
   // Search gets a full-width primary row with a small corner icon; everything else sits in balanced two-column rows.

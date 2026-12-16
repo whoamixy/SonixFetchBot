@@ -15,7 +15,7 @@ import { searchTracks } from "@/services/search";
 import { ensureSeed } from "@/services/seed";
 import { getStorage } from "@/services/storage";
 import { getTrack, popularTracks, publicTrack, recentTracks } from "@/services/tracks";
-import { dailyLimitFor, downloadsToday, getUser, getUserPlan, upsertTelegramUser } from "@/services/users";
+import { dailyLimitFor, downloadsToday, getUser, getUserPlan, isAdminUser, upsertTelegramUser } from "@/services/users";
 import { prepareDeliverable, sendTrackToChat } from "@/worker/processor";
 import { serveFile } from "./files";
 
@@ -47,11 +47,23 @@ function profile(u: User, planName: string, used: number, limit: number) {
     premiumUntil: u.premiumUntil,
     quality: u.quality,
     status: u.status,
+    isAdmin: isAdminUser(u),
     usedToday: used,
     dailyLimit: limit,
     showDonor: u.showDonor,
     canReceiveInTelegram: !u.isGuest && u.telegramId > 0,
   };
+}
+
+/**
+ * Gate for entry and for actions that matter. Admins always pass; everyone else
+ * is blocked by an admin restriction or by maintenance mode (both admin-controlled).
+ * Mirrors the bot's gate() so the dashboard and the app agree.
+ */
+async function enforceLaunch(u: User) {
+  if (u.status !== "active") throw new ApiError(403, "Your account is restricted. Please contact support.", "restricted");
+  const feat = await getSetting("app.features");
+  if (feat.maintenance && !isAdminUser(u)) throw new ApiError(503, "We're doing maintenance. Please try again soon.", "maintenance_mode");
 }
 
 async function me(u: User) {
@@ -100,6 +112,7 @@ export const miniRoutes: RouteDef<Auth>[] = [
         const ver = verifyInitData(b.initData, cfg().botToken);
         if (!ver) throw new ApiError(401, "Telegram signature check failed", "bad_signature");
         const user = await upsertTelegramUser(ver.user);
+        await enforceLaunch(user);
         return { token: signToken({ uid: user.id, k: "mini" }, 12 * 3600), user: await me(user), mode: "telegram" };
       }
       // Browser guest mode (admin-switchable). Guests get Free plan limits and a signed device token.
@@ -114,6 +127,7 @@ export const miniRoutes: RouteDef<Auth>[] = [
         const [row] = await db.insert(users).values({ telegramId: fakeId, firstName: "Guest", isGuest: true }).returning();
         user = row;
       }
+      await enforceLaunch(user);
       return { token: signToken({ uid: user.id, k: "mini" }, 30 * 86400), user: await me(user), mode: "guest" };
     },
   },
@@ -122,10 +136,12 @@ export const miniRoutes: RouteDef<Auth>[] = [
     pattern: "config",
     public: true,
     handler: async () => {
-      const [b, don, texts, feat] = await Promise.all([getSetting("bot.branding"), getSetting("bot.donation"), getSetting("bot.texts"), getSetting("app.features")]);
+      const [b, don, texts, feat, ann, priv] = await Promise.all([getSetting("bot.branding"), getSetting("bot.donation"), getSetting("bot.texts"), getSetting("app.features"), getSetting("bot.announcement"), getSetting("privacy.updatedAt")]);
       const list = await db.select().from(plans).where(eq(plans.active, true)).orderBy(plans.sortOrder);
       return {
         brand: { name: b.name, tagline: b.tagline, accent: b.accent, supportUsername: b.supportUsername.replace(/^@/, ""), supportUrl: b.supportUrl },
+        announcement: { enabled: ann.enabled, text: ann.text },
+        privacy: { updatedAt: priv.value },
         donation: { enabled: don.enabled, amounts: don.amounts, thankYou: don.thankYou },
         texts: { about: texts.about, support: texts.supportInfo, privacy: texts.privacy, terms: texts.terms },
         maintenance: feat.maintenance,
@@ -199,6 +215,7 @@ export const miniRoutes: RouteDef<Auth>[] = [
     method: "POST",
     pattern: "downloads",
     handler: async ({ body, req }, a) => {
+      await enforceLaunch(U(a));
       const b = await body();
       const t = await getTrack(v.int(b.trackId, "trackId", { min: 1 }));
       if (!t) throw new ApiError(404, "Track not found", "not_found");

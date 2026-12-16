@@ -1,0 +1,1 @@
+ALTER TABLE "broadcasts" ADD COLUMN "run_at" timestamp with time zone;
