@@ -1,84 +1,100 @@
-import { httpFetch } from "@/lib/http";
-import type { ProviderTrack } from "@/services/tracks";
+/**
+ * Jamendo adapter — open-licensed tracks.
+ * Hardened: external ids must be strictly numeric; queries are trimmed/capped.
+ * Only tracks with an explicit `audiodownload_allowed` grant + a license URL are downloadable.
+ */
+import { cfg } from "@/lib/config";
+import { fetchJson } from "@/lib/http";
+import { NotAuthorizedError, type CallOpts, type MusicProvider, type ProviderTrack } from "./types";
 
-interface JamendoTrackItem {
-  id?: string | number;
-  name?: string;
+const BASE = "https://api.jamendo.com/v3.0";
+const ID_RE = /^\d{1,20}$/;
+const MAX_QUERY = 100;
+
+interface JamendoRaw {
+  id: string | number;
+  name: string;
+  duration?: number;
   artist_name?: string;
   album_name?: string;
-  duration?: number;
+  image?: string;
+  album_image?: string;
   audio?: string;
   audiodownload?: string;
   audiodownload_allowed?: boolean;
-  shareurl?: string;
-  image?: string;
   license_ccurl?: string;
+  shareurl?: string;
 }
 
-interface JamendoResponse {
-  results?: JamendoTrackItem[];
+export function mapJamendo(r: JamendoRaw): ProviderTrack {
+  const allowed = r.audiodownload_allowed === true && !!r.audiodownload;
+  const licenseUrl = r.license_ccurl || null;
+  return {
+    provider: "jamendo",
+    externalId: String(r.id),
+    title: r.name,
+    artist: r.artist_name || "Unknown artist",
+    album: r.album_name || null,
+    durationSec: r.duration ?? null,
+    artworkUrl: r.image || r.album_image || null,
+    sourceUrl: r.shareurl || `https://www.jamendo.com/track/${r.id}`,
+    previewUrl: r.audio || null,
+    downloadable: allowed && !!licenseUrl,
+    license: licenseUrl ? licenseFromUrl(licenseUrl) : null,
+    licenseUrl,
+    sourceQuality: "MP3 (VBR)",
+  };
 }
 
-export async function searchJamendo(
-  query: string,
-  opts: { limit?: number; signal?: AbortSignal } = {},
-): Promise<ProviderTrack[]> {
-  const cleanQuery = query.replace(/\s+/g, " ").trim();
-  if (!cleanQuery) return [];
-
-  const limit = Math.max(1, Math.min(25, opts.limit ?? 10));
-  const clientId = process.env.JAMENDO_CLIENT_ID?.trim() || "56d30c95";
-
-  const params = new URLSearchParams({
-    client_id: clientId,
-    format: "json",
-    limit: String(limit),
-    search: cleanQuery,
-    include: "licenses",
-  });
-
-  const url = `https://api.jamendo.com/v3.0/tracks/?${params.toString()}`;
-  const res = await httpFetch(url, {
-    signal: opts.signal,
-    timeoutMs: 10_000,
-    headers: { Accept: "application/json" },
-  });
-  if (!res.ok) {
-    throw new Error(`Jamendo HTTP ${res.status}`);
-  }
-
-  const data = (await res.json().catch(() => null)) as JamendoResponse | null;
-  const items = Array.isArray(data?.results) ? data.results : [];
-
-  const out: ProviderTrack[] = [];
-  for (const item of items) {
-    const id = item.id !== undefined ? String(item.id).trim() : "";
-    const title = (item.name ?? "").trim();
-    const artist = (item.artist_name ?? "").trim();
-    if (!id || !title) continue;
-
-    const streamUrl = typeof item.audio === "string" && item.audio.trim() ? item.audio.trim() : null;
-    const rawDl = typeof item.audiodownload === "string" && item.audiodownload.trim() ? item.audiodownload.trim() : null;
-    const downloadable = Boolean(item.audiodownload_allowed && (rawDl || streamUrl));
-    const downloadUrl = downloadable ? rawDl ?? streamUrl : null;
-
-    out.push({
-      provider: "jamendo",
-      externalId: id,
-      title,
-      artist: artist || "Unknown Artist",
-      album: typeof item.album_name === "string" && item.album_name.trim() ? item.album_name.trim() : null,
-      durationSec: typeof item.duration === "number" && item.duration > 0 ? Math.round(item.duration) : null,
-      sourceQuality: downloadable ? "MP3 / OGG" : "Preview",
-      fileBitrate: downloadable ? 192 : 96,
-      downloadable,
-      streamUrl,
-      downloadUrl,
-      sourceUrl: typeof item.shareurl === "string" && item.shareurl.trim() ? item.shareurl.trim() : null,
-      artworkUrl: typeof item.image === "string" && item.image.trim() ? item.image.trim() : null,
-      license: typeof item.license_ccurl === "string" && item.license_ccurl.trim() ? item.license_ccurl.trim() : "Creative Commons",
-    });
-  }
-
-  return out;
+export function licenseFromUrl(url: string): string {
+  const m = url.match(/creativecommons\.org\/(licenses|publicdomain)\/([a-z\-]+)\/?([\d.]*)/i);
+  if (!m) return "Open license";
+  if (m[1] === "publicdomain") return `CC ${m[2].toUpperCase()}`;
+  return `CC ${m[2].toUpperCase()} ${m[3]}`.trim();
 }
+
+/** Normalise a search query: collapse whitespace, trim, cap. Never throws. */
+function normQuery(q: string): string {
+  return q.replace(/\s+/g, " ").trim().slice(0, MAX_QUERY);
+}
+
+function params(extra: Record<string, string>) {
+  return new URLSearchParams({ client_id: cfg().jamendoClientId, format: "json", audiodlformat: "mp32", imagesize: "300", ...extra });
+}
+
+export const jamendo: MusicProvider = {
+  key: "jamendo",
+  name: "Jamendo",
+  description: "Independent artists under Creative Commons licenses. Full tracks, download when the artist allows it.",
+  capabilities: { search: true, metadata: true, artwork: true, preview: true, fullAudio: true, download: true },
+  configHint: "Requires JAMENDO_CLIENT_ID (free at developer.jamendo.com).",
+  isConfigured: () => !!cfg().jamendoClientId,
+
+  async search(query: string, opts: CallOpts = {}) {
+    const q = normQuery(query);
+    if (!q) return [];
+    const data = await fetchJson<{ results?: JamendoRaw[] }>(
+      `${BASE}/tracks/?${params({ search: q, limit: String(opts.limit ?? 10), include: "licenses", order: "relevance" })}`,
+      { signal: opts.signal, timeoutMs: opts.timeoutMs },
+    );
+    return (data.results ?? []).map(mapJamendo);
+  },
+
+  async getTrack(rawId: string, opts: CallOpts = {}) {
+    const id = rawId.trim();
+    if (!ID_RE.test(id)) return null; // garbage / wrong shape → no network call
+    const data = await fetchJson<{ results?: JamendoRaw[] }>(`${BASE}/tracks/?${params({ id, include: "licenses" })}`, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+    return data.results?.[0] ? mapJamendo(data.results[0]) : null;
+  },
+
+  async resolveDownload(rawId: string, opts: CallOpts = {}) {
+    const id = rawId.trim();
+    if (!ID_RE.test(id)) throw new NotAuthorizedError("Track id is invalid");
+    const data = await fetchJson<{ results?: JamendoRaw[] }>(`${BASE}/tracks/?${params({ id, include: "licenses" })}`, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+    const raw = data.results?.[0];
+    if (!raw) throw new NotAuthorizedError("Track not found at provider");
+    const t = mapJamendo(raw);
+    if (!t.downloadable || !raw.audiodownload) throw new NotAuthorizedError("The artist does not allow downloading this track");
+    return { url: raw.audiodownload, format: "mp3", license: t.license, licenseUrl: t.licenseUrl };
+  },
+};

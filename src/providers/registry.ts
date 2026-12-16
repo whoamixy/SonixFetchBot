@@ -16,12 +16,14 @@ import { internetarchive } from "./internetarchive";
 import { jamendo } from "./jamendo";
 import type { MusicProvider } from "./types";
 
+/** All code-level adapters. Add a new provider by implementing MusicProvider and registering it here. */
 export const ADAPTERS: Record<string, MusicProvider> = {
   jamendo,
   audius,
   internetarchive,
 };
 
+/** The local central archive is exposed as a pseudo-provider so admins can toggle it like the others. */
 export const ARCHIVE_KEY = "archive";
 
 export function getAdapter(key: string): MusicProvider | undefined {
@@ -45,14 +47,7 @@ export async function listProviders() {
     return {
       ...r,
       description: a?.description ?? "Search previously archived, authorised tracks stored on this server.",
-      capabilities: a?.capabilities ?? {
-        search: true,
-        metadata: true,
-        artwork: true,
-        preview: true,
-        fullAudio: true,
-        download: true,
-      },
+      capabilities: a?.capabilities ?? { search: true, metadata: true, artwork: true, preview: true, fullAudio: true, download: true },
       configured: a ? a.isConfigured() : true,
       configHint: a?.configHint ?? null,
     };

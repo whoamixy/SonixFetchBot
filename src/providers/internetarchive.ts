@@ -1,154 +1,122 @@
-import { httpFetch } from "@/lib/http";
-import type { ProviderTrack } from "@/services/tracks";
+/**
+ * Internet Archive adapter — public-domain / Creative-Commons items only.
+ * Hardened: external ids are capped and sanitised; resolveDownload re-checks the license.
+ */
+import { fetchJson } from "@/lib/http";
+import { licenseFromUrl } from "./jamendo";
+import { NotAuthorizedError, type CallOpts, type MusicProvider, type ProviderTrack } from "./types";
 
 interface IaDoc {
-  identifier?: string;
+  identifier: string;
   title?: string | string[];
   creator?: string | string[];
-  mediatype?: string;
-  licenseurl?: string;
+  licenseurl?: string | string[];
 }
 
-interface IaSearchResponse {
-  response?: {
-    docs?: IaDoc[];
-  };
-}
-
-interface IaFileItem {
-  name?: string;
+interface IaFile {
+  name: string;
   format?: string;
-  size?: string | number;
-  length?: string | number;
-  bitrate?: string | number;
+  length?: string;
+  size?: string;
+  source?: string;
 }
 
-interface IaMetadataResponse {
-  metadata?: {
-    title?: string | string[];
-    creator?: string | string[];
-    album?: string | string[];
-    licenseurl?: string;
+const MAX_ID_LEN = 200;
+
+const first = (v?: string | string[]) => (Array.isArray(v) ? v[0] : v);
+
+/** Strip Lucene operators from user input to keep the query predictable. */
+export function sanitizeQuery(q: string): string {
+  return q.replace(/[^\p{L}\p{N}\s'\-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+/** Validate a raw external id before any network use. */
+function validId(id: string): string {
+  const t = id.trim();
+  if (!t || t.length > MAX_ID_LEN) return "";
+  return t;
+}
+
+export function mapIa(d: IaDoc): ProviderTrack {
+  const licenseUrl = first(d.licenseurl) || null;
+  return {
+    provider: "internetarchive",
+    externalId: d.identifier,
+    title: first(d.title) || d.identifier,
+    artist: first(d.creator) || "Unknown artist",
+    album: null,
+    durationSec: null,
+    artworkUrl: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
+    sourceUrl: `https://archive.org/details/${encodeURIComponent(d.identifier)}`,
+    previewUrl: null,
+    // Search is restricted to CC / public-domain licensed items.
+    downloadable: !!licenseUrl,
+    license: licenseUrl ? (licenseUrl.includes("publicdomain") ? "Public Domain" : licenseFromUrl(licenseUrl)) : null,
+    licenseUrl,
+    sourceQuality: "MP3 (as uploaded)",
   };
-  files?: IaFileItem[];
 }
 
-function firstStr(val: string | string[] | undefined): string {
-  if (Array.isArray(val)) return String(val[0] ?? "").trim();
-  return typeof val === "string" ? val.trim() : "";
+const AUDIO_PRIORITY = ["VBR MP3", "MP3", "128Kbps MP3", "64Kbps MP3", "Ogg Vorbis"];
+
+export function pickAudioFile(files: IaFile[]): IaFile | null {
+  const candidates = files.filter((f) => f.format && AUDIO_PRIORITY.includes(f.format) && !/\.(m3u|xml|json)$/i.test(f.name));
+  candidates.sort((a, b) => AUDIO_PRIORITY.indexOf(a.format!) - AUDIO_PRIORITY.indexOf(b.format!) || (a.source === "original" ? -1 : 1));
+  return candidates[0] ?? null;
 }
 
-function parseDurationSec(len: string | number | undefined): number | null {
-  if (typeof len === "number" && Number.isFinite(len) && len > 0) return Math.round(len);
-  if (typeof len !== "string") return null;
-  const s = len.trim();
-  if (!s) return null;
-  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(Number(s));
-  const parts = s.split(":").map((p) => Number(p));
-  if (parts.some((n) => !Number.isFinite(n))) return null;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return null;
+async function metadata(id: string, opts: CallOpts) {
+  return fetchJson<{ files?: IaFile[]; metadata?: { title?: string | string[]; creator?: string | string[]; licenseurl?: string } }>(
+    `https://archive.org/metadata/${encodeURIComponent(id)}`,
+    { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 10000 },
+  );
 }
 
-function parseBitrateKbps(br: string | number | undefined): number | null {
-  if (typeof br === "number" && Number.isFinite(br) && br > 0) return Math.round(br);
-  if (typeof br !== "string") return null;
-  const n = Number(br.replace(/[^\d.]/g, ""));
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
-}
+export const internetarchive: MusicProvider = {
+  key: "internetarchive",
+  name: "Internet Archive",
+  description: "Public-domain and Creative-Commons audio from the Internet Archive (only items with a CC/public-domain license are searched).",
+  capabilities: { search: true, metadata: true, artwork: true, preview: false, fullAudio: true, download: true },
+  isConfigured: () => true,
+  configHint: "No key required.",
 
-function isAudioFileName(name: string): boolean {
-  return /\.(mp3|flac|ogg|oga|opus|m4a|wav)$/i.test(name);
-}
+  async search(query: string, opts: CallOpts = {}) {
+    const q = sanitizeQuery(query);
+    if (!q) return [];
+    const lucene = `(${q}) AND mediatype:audio AND (licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*)`;
+    const url =
+      `https://archive.org/advancedsearch.php?q=${encodeURIComponent(lucene)}` +
+      `&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&sort[]=downloads+desc&rows=${opts.limit ?? 8}&output=json`;
+    const data = await fetchJson<{ response?: { docs?: IaDoc[] } }>(url, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+    return (data.response?.docs ?? []).map(mapIa);
+  },
 
-export async function searchInternetArchive(
-  query: string,
-  opts: { limit?: number; signal?: AbortSignal } = {},
-): Promise<ProviderTrack[]> {
-  const cleanQuery = query.replace(/\s+/g, " ").trim();
-  if (!cleanQuery) return [];
+  async getTrack(rawId: string, opts: CallOpts = {}) {
+    const id = validId(rawId);
+    if (!id) return null;
+    const m = await metadata(id, opts);
+    if (!m.metadata) return null;
+    const t = mapIa({ identifier: id, title: m.metadata.title, creator: m.metadata.creator, licenseurl: m.metadata.licenseurl });
+    const f = pickAudioFile(m.files ?? []);
+    t.durationSec = f?.length ? Math.round(parseFloat(f.length)) || null : null;
+    t.downloadable = t.downloadable && !!f;
+    return t;
+  },
 
-  const limit = Math.max(1, Math.min(15, opts.limit ?? 6));
-  const escaped = cleanQuery.replace(/["\\]/g, " ");
-  const lucene = `(${escaped}) AND mediatype:(audio)`;
-
-  const params = new URLSearchParams({
-    q: lucene,
-    fl: "identifier,title,creator,mediatype,licenseurl",
-    rows: String(Math.min(limit, 8)),
-    page: "1",
-    output: "json",
-  });
-
-  const searchUrl = `https://archive.org/advancedsearch.php?${params.toString()}`;
-  const res = await httpFetch(searchUrl, {
-    signal: opts.signal,
-    timeoutMs: 10_000,
-    headers: { Accept: "application/json" },
-  });
-  if (!res.ok) {
-    throw new Error(`Internet Archive HTTP ${res.status}`);
-  }
-
-  const data = (await res.json().catch(() => null)) as IaSearchResponse | null;
-  const docs = Array.isArray(data?.response?.docs) ? data.response.docs : [];
-  const out: ProviderTrack[] = [];
-
-  for (const doc of docs.slice(0, limit)) {
-    const id = (doc.identifier ?? "").trim();
-    if (!id) continue;
-
-    try {
-      const metaRes = await httpFetch(`https://archive.org/metadata/${encodeURIComponent(id)}`, {
-        signal: opts.signal,
-        timeoutMs: 8_000,
-        headers: { Accept: "application/json" },
-      });
-      if (!metaRes.ok) continue;
-
-      const meta = (await metaRes.json().catch(() => null)) as IaMetadataResponse | null;
-      const files = Array.isArray(meta?.files) ? meta.files : [];
-      const audioFile =
-        files.find((f) => typeof f.name === "string" && /\.mp3$/i.test(f.name)) ??
-        files.find((f) => typeof f.name === "string" && isAudioFileName(f.name));
-
-      if (!audioFile?.name) continue;
-
-      const fileName = audioFile.name.trim();
-      const encodedFile = fileName
-        .split("/")
-        .map((seg) => encodeURIComponent(seg))
-        .join("/");
-      const streamUrl = `https://archive.org/download/${encodeURIComponent(id)}/${encodedFile}`;
-
-      const itemTitle = firstStr(meta?.metadata?.title) || firstStr(doc.title) || fileName.replace(/\.[^.]+$/, "");
-      const artist = firstStr(meta?.metadata?.creator) || firstStr(doc.creator) || "Internet Archive";
-      const album = firstStr(meta?.metadata?.album) || null;
-      const license = firstStr(meta?.metadata?.licenseurl) || (doc.licenseurl ?? "").trim() || "Archive Open Audio";
-      const durationSec = parseDurationSec(audioFile.length);
-      const fileBitrate = parseBitrateKbps(audioFile.bitrate) ?? (/\.flac$/i.test(fileName) ? 900 : 192);
-
-      out.push({
-        provider: "internetarchive",
-        externalId: `${id}:${fileName}`,
-        title: itemTitle,
-        artist,
-        album,
-        durationSec,
-        sourceQuality: /\.flac$/i.test(fileName) ? "FLAC" : "MP3",
-        fileBitrate,
-        downloadable: true,
-        streamUrl,
-        downloadUrl: streamUrl,
-        sourceUrl: `https://archive.org/details/${encodeURIComponent(id)}`,
-        artworkUrl: `https://archive.org/services/img/${encodeURIComponent(id)}`,
-        license,
-      });
-    } catch {
-      // skip individual item errors so one bad identifier doesn't break search
-    }
-  }
-
-  return out;
-}
+  async resolveDownload(rawId: string, opts: CallOpts = {}) {
+    const id = validId(rawId);
+    if (!id) throw new NotAuthorizedError("Item id is invalid");
+    const m = await metadata(id, opts);
+    const licenseUrl = m.metadata?.licenseurl || null;
+    // Re-check the license at resolve time — search-time filtering alone is not enough.
+    if (!licenseUrl || !/creativecommons\.org|publicdomain/i.test(licenseUrl)) throw new NotAuthorizedError("Item has no open license");
+    const f = pickAudioFile(m.files ?? []);
+    if (!f) throw new NotAuthorizedError("No audio file found in this item");
+    return {
+      url: `https://archive.org/download/${encodeURIComponent(id)}/${f.name.split("/").map(encodeURIComponent).join("/")}`,
+      format: f.format === "Ogg Vorbis" ? "ogg" : "mp3",
+      license: licenseUrl.includes("publicdomain") ? "Public Domain" : licenseFromUrl(licenseUrl),
+      licenseUrl,
+    };
+  },
+};

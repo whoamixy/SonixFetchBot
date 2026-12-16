@@ -1,193 +1,128 @@
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
-import { httpFetch } from "@/lib/http";
-import { resolveQuality, type QualityChoice } from "@/lib/quality";
+import fs from "node:fs";
+import NodeID3 from "node-id3";
+import { cfg } from "@/lib/config";
 
-let cachedFfmpeg: boolean | null = null;
-
-export function ffmpegAvailable(): boolean {
-  if (cachedFfmpeg !== null) return cachedFfmpeg;
-  const envBin = process.env.FFMPEG_PATH?.trim();
-  if (envBin && fs.existsSync(envBin)) {
-    cachedFfmpeg = true;
-    return true;
+export class AudioValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AudioValidationError";
   }
-  const commonPaths = ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/bin/ffmpeg"];
-  for (const p of commonPaths) {
-    if (fs.existsSync(p)) {
-      cachedFfmpeg = true;
-      return true;
-    }
-  }
-  const pathEnv = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  for (const dir of pathEnv) {
-    const candidate = path.join(dir, process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
-    if (fs.existsSync(candidate)) {
-      cachedFfmpeg = true;
-      return true;
-    }
-  }
-  cachedFfmpeg = false;
-  return false;
 }
 
-function ffmpegBinary(): string {
-  const envBin = process.env.FFMPEG_PATH?.trim();
-  if (envBin && fs.existsSync(envBin)) return envBin;
-  return "ffmpeg";
+export interface DetectedFormat {
+  format: "mp3" | "aac" | "flac" | "ogg" | "wav" | "m4a";
+  ext: string;
+  mime: string;
 }
 
-function guessExtension(urlStr: string, contentType: string | null): string {
-  const ct = (contentType ?? "").toLowerCase();
-  if (ct.includes("mpeg") || ct.includes("mp3")) return ".mp3";
-  if (ct.includes("flac")) return ".flac";
-  if (ct.includes("ogg") || ct.includes("opus")) return ".ogg";
-  if (ct.includes("mp4") || ct.includes("m4a") || ct.includes("aac")) return ".m4a";
-  if (ct.includes("wav")) return ".wav";
+/** Magic-byte detection – never trust the file extension or Content-Type from a remote server. */
+export function detectAudioFormat(head: Buffer): DetectedFormat | null {
+  if (head.length < 12) return null;
+  const s = (a: number, b: number) => head.subarray(a, b).toString("latin1");
+  if (s(0, 3) === "ID3") return { format: "mp3", ext: "mp3", mime: "audio/mpeg" };
+  if (s(0, 4) === "fLaC") return { format: "flac", ext: "flac", mime: "audio/flac" };
+  if (s(0, 4) === "OggS") return { format: "ogg", ext: "ogg", mime: "audio/ogg" };
+  if (s(0, 4) === "RIFF" && s(8, 12) === "WAVE") return { format: "wav", ext: "wav", mime: "audio/wav" };
+  if (s(4, 8) === "ftyp") return { format: "m4a", ext: "m4a", mime: "audio/mp4" };
+  if (head[0] === 0xff && (head[1] & 0xf6) === 0xf0) return { format: "aac", ext: "aac", mime: "audio/aac" };
+  if (head[0] === 0xff && (head[1] & 0xe0) === 0xe0 && ((head[1] >> 1) & 3) !== 0) return { format: "mp3", ext: "mp3", mime: "audio/mpeg" };
+  return null;
+}
 
+export interface ValidatedAudio extends DetectedFormat {
+  durationSec: number;
+  bitrateKbps: number | null;
+  size: number;
+}
+
+export async function validateAudioFile(
+  file: string,
+  opts: { minBytes?: number; minDurationSec?: number; maxDurationSec?: number; maxBytes?: number } = {},
+): Promise<ValidatedAudio> {
+  const st = await fs.promises.stat(file);
+  if (st.size < (opts.minBytes ?? 10_000)) throw new AudioValidationError("Downloaded file is too small to be valid audio");
+  if (opts.maxBytes && st.size > opts.maxBytes) throw new AudioValidationError("File exceeds the allowed size");
+  const fh = await fs.promises.open(file, "r");
+  const head = Buffer.alloc(16);
   try {
-    const ext = path.extname(new URL(urlStr).pathname).toLowerCase();
-    if ([".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wav", ".webm"].includes(ext)) {
-      return ext;
-    }
-  } catch {
-    // ignore
+    await fh.read(head, 0, 16, 0);
+  } finally {
+    await fh.close();
   }
-  return ".mp3";
+  const det = detectAudioFormat(head);
+  if (!det) throw new AudioValidationError("File is not a supported audio format");
+
+  const { parseFile } = await import("music-metadata");
+  let meta;
+  try {
+    meta = await parseFile(file, { duration: true });
+  } catch {
+    throw new AudioValidationError("Audio file is corrupt or unreadable");
+  }
+  const dur = meta.format.duration ?? 0;
+  if (!(dur > 0)) throw new AudioValidationError("Could not determine audio duration (file may be corrupt)");
+  if (dur < (opts.minDurationSec ?? 5)) throw new AudioValidationError("Audio is too short");
+  if (dur > (opts.maxDurationSec ?? 3 * 3600)) throw new AudioValidationError("Audio is too long");
+  return { ...det, durationSec: Math.round(dur), bitrateKbps: meta.format.bitrate ? Math.round(meta.format.bitrate / 1000) : null, size: st.size };
 }
 
-function transcodeToMp3(inputPath: string, outputPath: string, bitrateKbps: number): Promise<void> {
+/** Writes ID3 tags (+ cover) into MP3 files. Other containers are left untouched. */
+export function tagAudio(file: string, format: string, tags: { title: string; artist: string; album?: string | null; comment?: string }, cover?: { buf: Buffer; mime: string }): boolean {
+  if (format !== "mp3") return false;
+  const t: NodeID3.Tags = {
+    title: tags.title,
+    artist: tags.artist,
+    album: tags.album ?? undefined,
+    comment: tags.comment ? { language: "eng", text: tags.comment } : undefined,
+  };
+  if (cover) t.image = { mime: cover.mime, type: { id: 3, name: "front cover" }, description: "Cover", imageBuffer: cover.buf };
+  return NodeID3.write(t, file) === true;
+}
+
+export async function hashFile(file: string): Promise<string> {
+  const h = crypto.createHash("sha256");
+  await new Promise<void>((resolve, reject) => {
+    fs.createReadStream(file)
+      .on("data", (d) => h.update(d))
+      .on("end", () => resolve())
+      .on("error", reject);
+  });
+  return h.digest("hex");
+}
+
+let ffmpegOk: boolean | null = null;
+export function ffmpegAvailable(): boolean {
+  if (ffmpegOk === null) {
+    try {
+      ffmpegOk = spawnSync(cfg().ffmpegPath, ["-version"], { timeout: 5000 }).status === 0;
+    } catch {
+      ffmpegOk = false;
+    }
+  }
+  return ffmpegOk;
+}
+
+export function resetFfmpegProbe() {
+  ffmpegOk = null;
+}
+
+/** Transcode DOWN to MP3 at a fixed bitrate (metadata and cover are preserved). */
+export function transcodeToMp3(input: string, output: string, kbps: number, timeoutMs = 180_000): Promise<void> {
   return new Promise((resolve, reject) => {
-    const args = [
-      "-y",
-      "-i",
-      inputPath,
-      "-vn",
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      `${bitrateKbps}k`,
-      "-f",
-      "mp3",
-      outputPath,
-    ];
-    const proc = spawn(ffmpegBinary(), args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-    proc.stderr?.on("data", (chunk) => {
-      stderr += String(chunk);
-      if (stderr.length > 4000) stderr = stderr.slice(-4000);
+    const p = spawn(cfg().ffmpegPath, ["-y", "-i", input, "-vn", "-map_metadata", "0", "-codec:a", "libmp3lame", "-b:a", `${kbps}k`, "-id3v2_version", "3", output], { stdio: "ignore" });
+    const timer = setTimeout(() => {
+      p.kill("SIGKILL");
+      reject(new Error("Transcoding timed out"));
+    }, timeoutMs);
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
     });
-    proc.on("error", (err) => reject(err));
-    proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg exited with code ${code}: ${stderr.trim() || "transcode failed"}`));
+    p.on("close", (code) => {
+      clearTimeout(timer);
+      code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}`));
     });
   });
-}
-
-export interface PreparedAudio {
-  filePath: string;
-  mimeType: string;
-  fileName: string;
-  qualityLabel: string;
-  cleanup: () => Promise<void>;
-}
-
-function safeFileName(title: string, artist: string, ext: string): string {
-  const base = `${artist} - ${title}`
-    .replace(/[\\/:*?"<>|]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120) || "track";
-  return `${base}${ext}`;
-}
-
-export async function prepareAudioFile(opts: {
-  sourceUrl: string;
-  title: string;
-  artist: string;
-  requestedQuality: QualityChoice;
-  planMaxBitrate: number;
-  sourceBitrateKbps?: number | null;
-  maxBytes?: number;
-  signal?: AbortSignal;
-}): Promise<PreparedAudio> {
-  const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sonixfetch-"));
-  const id = crypto.randomBytes(6).toString("hex");
-  const cleanup = async () => {
-    await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
-  };
-
-  try {
-    const res = await httpFetch(opts.sourceUrl, {
-      signal: opts.signal,
-      timeoutMs: 30_000,
-      headers: { Accept: "audio/*,*/*;q=0.8" },
-    });
-    if (!res.ok) {
-      throw new Error(`Audio download failed with status ${res.status}`);
-    }
-
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length) {
-      throw new Error("Downloaded audio stream is empty");
-    }
-    if (opts.maxBytes && opts.maxBytes > 0 && buf.length > opts.maxBytes) {
-      throw new Error("Audio file exceeds maximum allowed size for your plan");
-    }
-
-    const ext = guessExtension(opts.sourceUrl, res.headers.get("content-type"));
-    const rawPath = path.join(workDir, `raw_${id}${ext}`);
-    await fs.promises.writeFile(rawPath, buf);
-
-    const hasFfmpeg = ffmpegAvailable();
-    const resolved = resolveQuality(opts.requestedQuality, {
-      planMaxBitrate: opts.planMaxBitrate,
-      sourceBitrateKbps: opts.sourceBitrateKbps,
-      ffmpeg: hasFfmpeg,
-    });
-
-    if (resolved.targetBitrate && hasFfmpeg) {
-      const mp3Path = path.join(workDir, `out_${id}_${resolved.targetBitrate}k.mp3`);
-      await transcodeToMp3(rawPath, mp3Path, resolved.targetBitrate);
-      if (opts.maxBytes && opts.maxBytes > 0) {
-        const stat = await fs.promises.stat(mp3Path);
-        if (stat.size > opts.maxBytes) {
-          throw new Error("Converted audio file exceeds maximum allowed size for your plan");
-        }
-      }
-      return {
-        filePath: mp3Path,
-        mimeType: "audio/mpeg",
-        fileName: safeFileName(opts.title, opts.artist, ".mp3"),
-        qualityLabel: resolved.label,
-        cleanup,
-      };
-    }
-
-    const mimeMap: Record<string, string> = {
-      ".mp3": "audio/mpeg",
-      ".flac": "audio/flac",
-      ".ogg": "audio/ogg",
-      ".opus": "audio/opus",
-      ".m4a": "audio/mp4",
-      ".aac": "audio/aac",
-      ".wav": "audio/wav",
-      ".webm": "audio/webm",
-    };
-
-    return {
-      filePath: rawPath,
-      mimeType: mimeMap[ext] ?? "audio/mpeg",
-      fileName: safeFileName(opts.title, opts.artist, ext),
-      qualityLabel: resolved.label,
-      cleanup,
-    };
-  } catch (err) {
-    await cleanup();
-    throw err;
-  }
 }
