@@ -15,24 +15,26 @@ Open `https://<your-domain>/admin` (works well on phones – use the menu).
 | `superadmin` | + change user roles, manage admin accounts, set/remove the Telegram webhook |
 
 ## Tabs
-1. **Overview** – users (total/active/new), downloads (total/successful/failed/active), premium subscribers, revenue in Stars, 14-day charts, provider status, worker/DB/disk health, top tracks. Auto-refreshes.
-2. **Users** – search by name/@username/Telegram ID; open a profile for history, payments, plan; restrict/unblock (reason), grant/revoke Premium, custom daily limit, bot-admin role.
-3. **Archive** – every stored track with license, format, size, hash, download count. Hide/unhide, delete file only, remove entry; *Duplicates* shows records sharing one file (storage already dedupes by SHA-256).
-4. **Downloads** – live queue/history with stage and progress, errors and retry attempts; cancel jobs.
-5. **Providers** – capability badges, request/failure counters, latency, last API error; enable/disable, priority, limits; **Test connection**.
-6. **Bot & Branding** – edit every message and button, menu entries/order, announcement, donation amounts, maintenance & guest mode. Changes apply within ~10 s.
-7. **Plans & Payments** – edit Free/Premium parameters; transaction list; **Refund** (Telegram refunds the Stars and Premium time is rolled back).
-8. **Broadcast** – write (Telegram HTML), choose audience (all / premium / free / active 30 d), **Send preview** to yourself, save draft, **Send**. Delivery runs in the background at ~25 msg/s, honours Telegram 429 `retry_after`, skips and flags users who blocked the bot, and shows sent/failed/blocked counters.
-9. **Logs** – filter by category (app, error, admin, download, provider, security, worker, payment, bot) and level. Admin actions are audited with the admin's username. Secrets are redacted.
-10. **System** – which env vars are set (never the values), bot identity, webhook status/errors, worker heartbeats, manual cleanup, admin accounts.
+1. **Overview** – control room: users (total/active 24 h / new), downloads (done/failed/queued), queue depth, revenue in Stars, workers alive/dead, storage & donation/refund totals, 14-day download/failed charts. Auto-refreshes every 5 s.
+2. **Users** – search by name/@username/Telegram ID; filters (All/Premium/Free/Restricted) + sort (Recent/Name/Premium); open a profile for details, history, payments, favorites; restrict/unblock (reason), grant/revoke Premium, set custom daily limit, change role (bot admin), message a user. Free-tier daily limit is editable at the bottom of the page.
+3. **Content** – the bot's live copy: **Texts** (welcome/help/about/privacy/terms/premium intro/donate intro/support info — HTML editor with live preview and validation), **Buttons and menus** (label per button + menu order), **Emoji pack** (live registry from `src/bot/emoji-registry.json` — IDs never shown as editable, since they are code), **Quality** (the four live choices: original/320/192/128 kbps + ffmpeg availability).
+4. **Updates** – recent downloads (filter by status), cancel active jobs, and duplicate archived files (shared by file hash).
+5. **Broadcast** – write a (Telegram-HTML) message, choose the audience (all / premium / free / active 30 d), send a preview, save as draft, start, cancel. Delivery runs in the background at ~25 msg/s, honours Telegram 429 `retry_after`, skips users who blocked the bot, and shows sent/failed/blocked counters.
+6. **Plans** – edit Free/Premium parameters (limit, file size, bitrate, concurrent jobs, priority, price, duration, features), enable/disable a plan.
+7. **Payments** – transaction list (filter by status: paid/pending/refunded/failed); **Refund** (Telegram refunds the Stars and Premium time is rolled back).
+8. **Workers** – per-instance heartbeats and counters (alive < 45 s), ffmpeg availability, worker runtime config, webhook status/errors, manual cleanup.
+9. **Remote config** – providers: enable/disable, priority, request limits/timeouts, **Test connection** (records the result in the live row); plus the full server configuration (values only, never secrets).
+10. **Logs** – filter by category (app, error, admin, download, provider, security, worker, payment, bot), level (info/warn/error) and full-text search. Secrets are redacted in stored meta.
+11. **Admins** – management of accounts (superadmin only): create (username + password + role), enable/disable, change role, reset password.
+12. **Settings** – global bot configuration: branding (name/tagline/support/accent colour), bot texts (summary + link to the editor), privacy "last updated" date, announcement (enabled + message), app features (web guest, maintenance, result limit, downloads/fallback switches).
 
 ## Typical tasks
-* **Turn on the bot:** set env vars → System → *Set webhook*.
-* **Stop a provider that is failing:** Providers → untick *Enabled*.
-* **Give a user Premium as a gift:** Users → open → *Grant (days)*.
-* **Maintenance:** Bot & Branding → Features → `maintenance = true` (admins unaffected).
-* **Free disk space:** Archive → delete files, or set `ARCHIVE_MAX_GB` and press *Run cleanup now*.
-* **Takedown request:** Archive → search → *Remove* (deletes file and record) – the license/source columns help you verify the claim.
+* **Turn on the bot:** set env vars → Workers → *Configure webhook*.
+* **Stop a provider that is failing:** Remote config → Providers → untick *Enable*.
+* **Give a user Premium as a gift:** Users → open the profile → *Grant premium*.
+* **Maintenance:** Settings → Features → *Maintenance mode* = true (admins unaffected).
+* **Free disk space:** Workers → *Run cleanup* (tmp + archive retention) or set `ARCHIVE_MAX_GB` / `ARCHIVE_RETENTION_DAYS` and press *Run cleanup*.
+* **Refund a wrong payment:** Payments → *Refund* on a paid row (requires the refund permission).
 
 ## In Telegram
 Admins (IDs in `ADMIN_TELEGRAM_IDS` or role `admin`) can use `/admin` for a quick status + dashboard link. For everyone else the command is indistinguishable from an unknown command.

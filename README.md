@@ -6,7 +6,7 @@ A complete, self-hosted platform for **legal** music delivery on Telegram: a bot
 |---|---|---|
 | **Telegram bot** | webhook `/api/telegram/webhook` | Search, quality selection, live-progress downloads, favorites, Premium & donations (Telegram Stars), admin commands |
 | **Mini App** | `/miniapp` | Search, player, download center, library, favorites, settings, Premium, profile, support — inside Telegram |
-| **Admin panel** | `/admin` | Overview, users & free limits, Premium plans, subscriptions & payments, message inbox, search & engine, bot settings, history, archiving & files, health & logs |
+| **Admin panel** | `/admin` | Overview & control room, users & free limits, Premium plans, payments & refunds, broadcasts, bot texts/buttons/emoji/quality, system config, workers, logs, admins & roles, bot settings |
 | **REST API** | `/api/miniapp/*`, `/api/admin/*`, `/api/health` | Validated, rate-limited, role-protected |
 | **Worker** | in-process (`src/worker/`) | Postgres-backed queue (`FOR UPDATE SKIP LOCKED`), retries with backoff, cancellation, stale-job recovery, broadcasts, cleanup |
 
@@ -35,7 +35,7 @@ npm run build                 # production build, exit 0
 ```
 src/
   app/            Next.js routes: landing, /admin, /miniapp, /api/*
-  app/admin/      Admin SPA (tabs/*.tsx + lib.tsx) — all actions route through /api/admin/*
+  app/admin/      Admin SPA (views/*.tsx + lib/) — all actions route through /api/admin/*
   bot/            Telegram client, update router, keyboards, screens, emoji registry
   db/             Drizzle schema (no FK constraints — code-orchestrated integrity)
   lib/            Config, logging, HTTP retry, settings, quality, relevance, YouTube signals, link-bypass engine

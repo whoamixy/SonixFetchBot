@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import AdminApp from "./AdminApp";
 
 export const metadata: Metadata = {
-  title: "Admin Dashboard",
+  title: "Melodia · Admin",
   robots: { index: false, follow: false },
 };
 
