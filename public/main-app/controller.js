@@ -711,7 +711,11 @@
       '<div id="mdAboutDoc" style="margin-top:14px"></div>';
     el("#trackModal").classList.add("open");
     var doc = el("#mdAboutDoc");
-    el("#mdAboutPrivacy").addEventListener("click", function () { doc.innerHTML = '<div class="gp" style="padding:14px"><div style="font-weight:700;margin-bottom:6px">Privacy</div><div class="muted" style="line-height:1.55">' + esc(privacy).replace(/\n/g, "<br>") + '</div></div>'; });
+    el("#mdAboutPrivacy").addEventListener("click", function () {
+      var updated = (config && config.privacy && config.privacy.updatedAt) || "";
+      var dateLine = /^\d{4}-\d{2}-\d{2}$/.test(updated) ? '<div style="margin-top:8px;font-size:11px;color:#9A9AA2">Last updated: ' + esc(updated) + '</div>' : '';
+      doc.innerHTML = '<div class="gp" style="padding:14px"><div style="font-weight:700;margin-bottom:6px">Privacy</div><div class="muted" style="line-height:1.55">' + esc(privacy).replace(/\n/g, "<br>") + '</div>' + dateLine + '</div>';
+    });
     el("#mdAboutTerms").addEventListener("click", function () { doc.innerHTML = '<div class="gp" style="padding:14px"><div style="font-weight:700;margin-bottom:6px">Terms</div><div class="muted" style="line-height:1.55">' + esc(terms).replace(/\n/g, "<br>") + '</div></div>'; });
   }
 
@@ -756,10 +760,10 @@
       '<div class="md-grab"></div><div style="text-align:center;padding:4px 0 12px"><div style="font-weight:700;font-size:22px;letter-spacing:-.02em">Audio settings</div><div class="mu" style="margin-top:6px;font-size:13px">Applied to all new downloads</div></div>' +
       '<div class="gp" role="radiogroup" aria-label="Default quality" style="margin-top:8px">' +
       opts.map(function (o) {
-        return '<button class="rw" type="button" role="radio" data-quality="' + o.v + '" aria-checked="' + (current === o.v) + '"><span class="tx" style="display:block;font-size:15px;font-weight:600">' + esc(o.label) + '</span>' + (current === o.v ? '<svg class="i" aria-hidden="true" viewBox="0 0 24 24" style="color:#B8D65B;width:18px;height:18px"><path d="M5 12.5l4.5 4.5L19 7"/></svg>' : '') + '</button>';
+        return '<button class="rw" type="button" role="radio" data-quality="' + o.v + '" aria-checked="' + (current === o.v) + '"><span class="tx" style="display:block;font-size:15px;font-weight:600">' + esc(o.label) + '</span>' + (current === o.v ? '<svg class="i" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--md-accent, #B8D65B);width:18px;height:18px"><path d="M5 12.5l4.5 4.5L19 7"/></svg>' : '') + '</button>';
       }).join("") +
       '</div>' +
-      '<div class="md-sec" style="display:flex;justify-content:space-between;align-items:center"><span style="line-height:1.35"><b style="font-weight:600;color:#F5F5F6">Donor recognition</b><br><span style="font-size:12px">Show my name on the donor wall</span></span><input type="checkbox" id="mdDonor" ' + (me && me.showDonor ? "checked" : "") + ' style="width:22px;height:22px;accent-color:#B8D65B"></div>' +
+      '<div class="md-sec" style="display:flex;justify-content:space-between;align-items:center"><span style="line-height:1.35"><b style="font-weight:600;color:#F5F5F6">Donor recognition</b><br><span style="font-size:12px">Show my name on the donor wall</span></span><input type="checkbox" id="mdDonor" ' + (me && me.showDonor ? "checked" : "") + ' style="width:22px;height:22px;accent-color:var(--md-accent, #B8D65B)"></div>' +
       '<p class="mu" style="font-size:11.5px;margin-top:12px;line-height:1.45">' + (cfg.ffmpeg ? "Conversion only goes down, never up." : "This server has no ffmpeg, so all downloads are delivered in their original format.") + '</p>';
     el("#trackModal").classList.add("open");
     body.querySelectorAll("[data-quality]").forEach(function (b) {
@@ -773,7 +777,7 @@
             x.setAttribute("aria-checked", String(x.getAttribute("data-quality") === q));
             var chk = x.querySelector("svg[viewBox]");
             if (x.getAttribute("data-quality") === q) {
-              if (!chk) x.insertAdjacentHTML("beforeend", '<svg class="i" aria-hidden="true" viewBox="0 0 24 24" style="color:#B8D65B;width:18px;height:18px"><path d="M5 12.5l4.5 4.5L19 7"/></svg>');
+              if (!chk) x.insertAdjacentHTML("beforeend", '<svg class="i" aria-hidden="true" viewBox="0 0 24 24" style="color:var(--md-accent, #B8D65B);width:18px;height:18px"><path d="M5 12.5l4.5 4.5L19 7"/></svg>');
             } else if (chk) { chk.remove(); }
           });
           toast("Quality saved", "ok");
@@ -837,6 +841,27 @@
     renderHome();
   }
 
+  /* ------------------------------------------------- branding + banner */
+  function applyAccent(hex) {
+    var clean = /^#[0-9a-fA-F]{6}$/.test(String(hex || "")) ? String(hex) : null;
+    if (clean) document.documentElement.style.setProperty("--md-accent", clean);
+    return clean || "#B8D65B";
+  }
+
+  function renderBanner() {
+    var b = el("#mdBanner");
+    if (!b) return;
+    var cfg = config || {};
+    var msg = "", kind = "";
+    if (cfg.maintenance) { msg = "Scheduled maintenance in progress - please try again shortly."; kind = ""; }
+    else if (cfg.announcement && cfg.announcement.enabled && String(cfg.announcement.text || "").trim()) {
+      msg = String(cfg.announcement.text).trim(); kind = "announce";
+    }
+    if (!msg) { b.className = "md-banner"; b.textContent = ""; return; }
+    b.className = "md-banner show" + (kind ? " " + kind : "");
+    b.textContent = msg; // text only - announcement/maintenance is plain, never raw HTML
+  }
+
   /* ------------------------------------------------- boot */
   async function boot() {
     var tg = window.Telegram && window.Telegram.WebApp;
@@ -844,8 +869,10 @@
     try {
       var cfg = await api("config");
       config = cfg;
+      applyAccent(cfg.brand && cfg.brand.accent);
       document.title = (cfg.brand && cfg.brand.name ? cfg.brand.name : "Melodia") + " — Mini App";
     } catch (e) { /* continue even if config fails */ config = config || { brand: { name: "Melodia", tagline: "" }, donation: { enabled: false, amounts: [] }, texts: {}, plans: [], maintenance: false }; }
+    renderBanner();
 
     // auth
     var mode = inTelegram ? "telegram" : "guest";
@@ -856,7 +883,7 @@
       me = auth.user;
       if (auth.mode === "guest") localStorage.setItem("md_guest", auth.token);
     } catch (e) {
-      var msg = (tg && inTelegram) ? "Could not sign in. Please open the app from the Telegram bot." : "Could not start the app.";
+      var msg = (tg && inTelegram) ? (e && e.message ? e.message : "Could not sign in. Please open the app from the Telegram bot.") : (e && e.message ? e.message : "Could not start the app.");
       renderError(msg);
       return;
     }

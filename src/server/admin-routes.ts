@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { adminUsers, broadcasts, downloads, favorites, logs, payments, plans, tracks, users, type AdminUser } from "@/db/schema";
 import { tg, TelegramError } from "@/bot/telegram";
@@ -14,7 +14,7 @@ import { ADAPTERS, listProviders, testProvider } from "@/providers/registry";
 import { ffmpegAvailable } from "@/services/audio";
 import { AUDIENCES, startBroadcast, type Audience } from "@/services/broadcast";
 import { releaseFile, runArchiveCleanup } from "@/services/cleanup";
-import { cancelDownload } from "@/services/downloads";
+import { cancelDownload, enqueueDownload } from "@/services/downloads";
 import { PaymentError, refundPayment } from "@/services/payments";
 import { ensureSeed } from "@/services/seed";
 import { cleanTmp } from "@/services/storage";
@@ -150,6 +150,7 @@ export const adminRoutes: RouteDef<Auth>[] = [
         conds.push(or(ilike(users.username, p), ilike(users.firstName, p), /^-?\d+$/.test(q) ? eq(users.telegramId, Number(q)) : undefined));
       }
       if (filter === "premium") conds.push(sql`${users.premiumUntil} > now() and ${users.plan} <> 'free'`);
+      if (filter === "free") conds.push(eq(users.plan, "free"));
       if (filter === "restricted") conds.push(eq(users.status, "restricted"));
       if (filter === "admins") conds.push(eq(users.role, "admin"));
       const where = and(...conds);
@@ -313,6 +314,48 @@ export const adminRoutes: RouteDef<Auth>[] = [
     },
   },
 
+  {
+    method: "POST",
+    pattern: "downloads/clear-stuck",
+    perm: "write",
+    handler: async ({ body }, a) => {
+      const b = await body();
+      if (b.confirm !== "CLEAR") throw new ApiError(400, "Type CLEAR to confirm", "validation");
+      // Truly wedged: processing with no heartbeat for 15+ minutes. The stale-job sweeper
+      // re-queues jobs that went quiet for only 2 minutes; this is a stronger manual action.
+      const cutoff = new Date(Date.now() - 15 * 60_000);
+      const rows = await db
+        .update(downloads)
+        .set({ status: "failed", stage: "failed", error: "Cleared as stuck", completedAt: new Date() })
+        .where(and(eq(downloads.status, "processing"), lt(downloads.heartbeatAt, cutoff)))
+        .returning({ id: downloads.id });
+      audit(a, "Cleared stuck jobs", { count: rows.length });
+      return { cleared: rows.length };
+    },
+  },
+  {
+    method: "POST",
+    pattern: "downloads/:id/retry",
+    perm: "write",
+    handler: async ({ params }, a) => {
+      const id = Number(params.id);
+      const [job] = await db.select().from(downloads).where(eq(downloads.id, id)).limit(1);
+      if (!job) throw new ApiError(404, "Job not found", "not_found");
+      if (job.status !== "failed") throw new ApiError(409, "Only failed jobs can be retried", "conflict");
+      const [user] = await db.select().from(users).where(eq(users.id, job.userId)).limit(1);
+      const [track] = await db.select().from(tracks).where(eq(tracks.id, job.trackId)).limit(1);
+      if (!user) throw new ApiError(409, "The job's user no longer exists", "conflict");
+      if (!track) throw new ApiError(409, "The job's track no longer exists", "conflict");
+      // A fresh job is queued through the same gates as user-driven downloads (maintenance,
+      // downloads-enabled, daily limits, concurrency). The old failed row is never rewritten.
+      const res = await enqueueDownload({ user, track, quality: job.quality, source: "bot" });
+      if (!res.ok) throw new ApiError(422, res.message, res.code);
+      if (res.existing) throw new ApiError(409, "An active job for this track already exists", "conflict");
+      audit(a, "Retried failed job", { jobId: id, newJobId: res.job.id });
+      return { ok: true, jobId: res.job.id };
+    },
+  },
+
   /* ---------------- providers ---------------- */
   { method: "GET", pattern: "providers", handler: async () => ({ items: await listProviders() }) },
   {
@@ -435,18 +478,42 @@ export const adminRoutes: RouteDef<Auth>[] = [
   },
 
   /* ---------------- broadcasts ---------------- */
-  { method: "GET", pattern: "broadcasts", handler: async () => ({ items: await db.select().from(broadcasts).orderBy(desc(broadcasts.createdAt)).limit(30) }) },
+  {
+    method: "GET",
+    pattern: "broadcasts",
+    handler: async () => {
+      const rows = await db.select().from(broadcasts).orderBy(desc(broadcasts.createdAt)).limit(30);
+      return {
+        items: rows.map((b) => ({
+          ...b,
+          // a draft with a future run_at is scheduled, not simply pending
+          effectiveStatus: b.status === "draft" && b.runAt && b.runAt.getTime() > Date.now() ? "scheduled" : b.status,
+          scheduledFor: b.status === "draft" && b.runAt ? b.runAt.toISOString() : null,
+        })),
+      };
+    },
+  },
   {
     method: "POST",
     pattern: "broadcasts",
     perm: "broadcast",
     handler: async ({ body }, a) => {
       const b = await body();
+      const text = v.str(b.text, "text", { min: 2, max: 3500 });
+      const audience = v.oneOf(b.audience ?? "all", "audience", AUDIENCES);
+      let runAt: Date | null = null;
+      if (b.runAt !== undefined && b.runAt !== null && b.runAt !== "") {
+        const d = new Date(String(b.runAt));
+        if (Number.isNaN(d.getTime())) throw new ApiError(400, "runAt must be a valid date", "validation");
+        if (d.getTime() <= Date.now() + 60_000) throw new ApiError(400, "runAt must be at least one minute in the future", "validation");
+        if (d.getTime() > Date.now() + 7 * 24 * 3600_000) throw new ApiError(400, "runAt cannot be more than 7 days in the future", "validation");
+        runAt = d;
+      }
       const [row] = await db
         .insert(broadcasts)
-        .values({ text: v.str(b.text, "text", { min: 2, max: 3500 }), audience: v.oneOf(b.audience ?? "all", "audience", AUDIENCES), createdBy: A(a).username })
+        .values({ text, audience, runAt, createdBy: A(a).username })
         .returning();
-      audit(a, "Created broadcast draft", { id: row.id });
+      audit(a, "Created broadcast draft", { id: row.id, scheduledFor: runAt ? runAt.toISOString() : null });
       return row;
     },
   },

@@ -2,10 +2,14 @@
 
 import { useState } from "react";
 import { adm, fmtDate, type Me } from "../lib/api";
-import { notify, Head, Card, Row, Grow, Btn, Pill, Empty, SkeletonCard, ErrList, useLoad } from "../lib/ui";
+import { notify, Head, Card, Row, Grow, Btn, Pill, Empty, SkeletonCard, ErrList, useLoad, Modal } from "../lib/ui";
 
 interface Worker { instance: string; active: number; processed: number; concurrency: number; startedAt: string; lastSeen: string; alive: boolean }
 interface Webhook { url: string; pending: number; lastError: string | null; lastErrorDate: number | null }
+interface JobRow {
+  job: { id: number; status: string; stage: string; progress: number; attempts: number; error: string | null; quality: string; createdAt: string };
+  title: string; artist: string; provider: string; username: string | null; firstName: string | null;
+}
 interface SystemInfo {
   ffmpeg: boolean;
   workers: Worker[];
@@ -19,7 +23,33 @@ export default function WorkersView({ me, can, reload }: { me: Me; can: (p: stri
   const write = can("write");
   const superadmin = me.role === "superadmin";
   const { data, error, loading, reload: reloadSystem } = useLoad<SystemInfo>("system", 0, []);
+  const { data: jobs, error: jobsError, reload: reloadJobs } = useLoad<{ items: JobRow[] }>("downloads?status=failed", 0, []);
+  const { data: stuckData } = useLoad<{ items: JobRow[] }>("downloads?status=processing", 0, []);
   const [busy, setBusy] = useState(false);
+  const [stuckOpen, setStuckOpen] = useState(false);
+
+  const failed = jobs?.items ?? [];
+  // Count from the server clock in the item payloads — never call Date.now() during render.
+  const [now] = useState(() => Date.now());
+  const stuckCount = (stuckData?.items ?? []).filter((j) => {
+    const hb = (j.job as { heartbeatAt?: string | null }).heartbeatAt;
+    return !hb || (now - new Date(hb).getTime()) > 15 * 60_000;
+  }).length;
+
+  async function retry(id: number) {
+    try { await adm(`downloads/${id}/retry`, { method: "POST", body: {} }); notify("Job re-queued"); reloadJobs(); }
+    catch (e: any) { notify(e?.message ?? "Could not retry", true); }
+  }
+
+  async function clearStuck() {
+    setBusy(true);
+    try {
+      const r = await adm<{ cleared: number }>("downloads/clear-stuck", { method: "POST", body: { confirm: "CLEAR" } });
+      notify(`Cleared ${r.cleared} stuck job${r.cleared === 1 ? "" : "s"}`);
+      setStuckOpen(false); reloadJobs(); reloadSystem();
+    } catch (e: any) { notify(e?.message ?? "Could not clear stuck jobs", true); }
+    finally { setBusy(false); }
+  }
 
   async function cleanup() {
     if (!write) return;
@@ -92,9 +122,27 @@ export default function WorkersView({ me, can, reload }: { me: Me; can: (p: stri
         </div>
       </Card>
 
+      <Card title="Jobs" right={write ? <Btn onClick={() => setStuckOpen(true)} disabled={busy}>Clear stuck ({stuckCount})</Btn> : <Pill>Write only</Pill>}>
+        <p className="muted" style={{ marginBottom: 8 }}>Failed jobs exit the retry queue automatically at 0 attempts left; retry re-queues through the same gates. Jobs processing for 15+ minutes with a dead heartbeat are considered stuck.</p>
+        {jobsError && !jobs ? <ErrList errors={[jobsError]} /> : failed.length === 0 ? (
+          <Empty>No failed jobs.</Empty>
+        ) : (
+          failed.slice(0, 12).map((j) => (
+            <Row key={j.job.id}>
+              <Grow>
+                <div><b>{j.title}</b></div>
+                <div className="muted">#{j.job.id} · {j.job.attempts} attempt{j.job.attempts === 1 ? "" : "s"} · {j.job.error ?? "unknown error"}</div>
+              </Grow>
+              {write ? <Btn onClick={() => retry(j.job.id)}>Retry</Btn> : <Pill>Read only</Pill>}
+            </Row>
+          ))
+        )}
+      </Card>
+
       <Card title="Cleanup" right={write ? <Btn onClick={cleanup} disabled={busy}>Run cleanup</Btn> : <Pill>Write only</Pill>}>
         <p className="muted">Removes temp files older than 60 minutes and archived tracks past their retention policy. Safe to run at any time.</p>
       </Card>
+      <Modal open={stuckOpen} onClose={() => setStuckOpen(false)} title="Clear stuck jobs" note="Jobs that are processing with no heartbeat for 15+ minutes will be marked failed with reason 'Cleared as stuck'. Jobs still in flight are untouched." confirmLabel={busy ? "…" : "Clear stuck jobs"} danger expect="CLEAR" fields={[]} onConfirm={async () => { await clearStuck(); }} />
     </div>
   );
 }

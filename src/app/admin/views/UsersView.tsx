@@ -67,7 +67,7 @@ export default function UsersView({ me, can, query, sub, reload }: {
 
   const fetchPage = useCallback(async (p: number, reset: boolean) => {
     const id = ++reqId.current;
-    const qs = new URLSearchParams({ q: listQ, ...(seg === "free" ? {} : { filter: seg }), page: String(p) }).toString();
+    const qs = new URLSearchParams({ q: listQ, ...(seg !== "all" ? { filter: seg } : {}), page: String(p) }).toString();
     try {
       const r = await adm<{ total: number; pageSize: number; items: UserLite[] }>(`users?${qs}`);
       if (id !== reqId.current) return;
@@ -112,12 +112,12 @@ export default function UsersView({ me, can, query, sub, reload }: {
 
   const items = useMemo(() => {
     const arr = [...(list?.items ?? [])];
-    const filtered = seg === "free" ? arr.filter((u) => u.plan === "free" && u.status !== "restricted") : arr;
+    const filtered = arr;
     if (sort === "name") filtered.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
     else if (sort === "premium") filtered.sort((a, b) => Number(b.plan === "premium") - Number(a.plan === "premium"));
     else filtered.sort((a, b) => (new Date(b.lastSeenAt ?? 0).getTime() - new Date(a.lastSeenAt ?? 0).getTime()));
     return filtered;
-  }, [list, seg, sort]);
+  }, [list, sort]);
 
   const total = list?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / (list?.pageSize ?? 25)));
