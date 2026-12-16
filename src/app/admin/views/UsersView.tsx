@@ -263,12 +263,12 @@ export default function UsersView({ me, can, query, sub, reload }: {
                     />
                     <Avatar name={nameOf(u)} />
                     <Grow>
-                      <div>{nameOf(u)}</div>
-                      <div className="muted">@{u.username ?? "—"} · {u.telegramId}</div>
+                      <div className="u-line">{nameOf(u)}</div>
+                      <div className="muted u-line">@{u.username ?? "—"} · {u.telegramId}</div>
                     </Grow>
-                    <Pill tone={u.plan === "premium" ? "ok" : ""}>{u.plan === "premium" ? "Premium" : "Free"}</Pill>
+                    <Pill tone={u.plan === "premium" ? "ok" : ""} ><span style={{ whiteSpace: "nowrap" }}>{u.plan === "premium" ? "Premium" : "Free"}</span></Pill>
                     {u.status === "restricted" ? <Pill tone="warn">Restricted</Pill> : null}
-                    <span className="muted">{fmtAge(u.lastSeenAt)}</span>
+                    <span className="muted u-seen">{fmtAge(u.lastSeenAt)}</span>
                   </Row>
                 );
               })

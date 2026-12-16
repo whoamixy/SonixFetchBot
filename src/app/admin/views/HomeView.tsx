@@ -1,7 +1,7 @@
 "use client";
 
 import { fmtDate, fmtBytes } from "../lib/api";
-import { Icon, useLoad, Head, Card, Pill, Bars, Alert, Btn, Row, Grow } from "../lib/ui";
+import { Icon, useLoad, Head, Card, Pill, Bars, Alert, Btn, Row, Grow, SkeletonCard } from "../lib/ui";
 import type { Me } from "../lib/api";
 
 interface Overview {
@@ -12,7 +12,7 @@ interface Overview {
   top: { id: number; title: string; artist: string; provider: string; download_count: number }[];
   archiveByProvider: { provider: string; n: number }[];
   providers: { key: string; name: string; enabled: boolean; configured: boolean; status: string; lastLatencyMs: number | null; failures: number; requests: number; lastError: string | null }[];
-  health: { db: { ok: boolean; latencyMs: number }; workers: { instance: string; alive: boolean; active: number; processed: number; startedAt: string }[]; storage: { usedBytes: number; ttlHours?: number } };
+  health: { db: { ok: boolean; latencyMs: number }; workers: { instance: string; alive: boolean; active: number; processed: number; startedAt: string; lastSeen: string }[]; storage: { usedBytes: number; ttlHours?: number } };
 }
 
 export default function HomeView({ me }: { me: Me; can: (p: string) => boolean; reload: () => void }) {
@@ -35,9 +35,21 @@ export default function HomeView({ me }: { me: Me; can: (p: string) => boolean; 
   const p = data?.payments ?? { premium_stars: 0, donation_stars: 0, refunded_stars: 0, paid_count: 0 };
   const series = data?.series?.downloads ?? [];
   const workers = data?.health?.workers ?? [];
-const storageUsed = data?.health?.storage?.usedBytes ?? 0;
+  const storageUsed = data?.health?.storage?.usedBytes ?? 0;
   const bars = series.slice(-4).map((x) => x.value);
   const failedSeries = data?.series?.failed ?? [];
+
+  if (loading && !data) {
+    return (
+      <div className="stack">
+        <Head title="Control room" sub="Melodia · live" />
+        <Card className="hero"><div style={{ flex: 1 }}><SkeletonCard height={54} /></div></Card>
+        <div className="kpis"><SkeletonCard height={96} /><SkeletonCard height={96} /><SkeletonCard height={96} /><SkeletonCard height={96} /></div>
+        <Card><SkeletonCard height={110} /></Card>
+        <Card><SkeletonCard height={96} /></Card>
+      </div>
+    );
+  }
 
   return (
     <div className="stack">
@@ -46,7 +58,7 @@ const storageUsed = data?.health?.storage?.usedBytes ?? 0;
       <Card className="hero">
         <div>
           <span className="label">Active in 24h</span>
-          <b>{loading ? "…" : u.active24h}</b>
+          <b>{u.active24h}</b>
           <span className="muted">{u.active7d} active in 7 days · {u.new7d} new users last 7 days</span>
         </div>
         {bars.length ? <Bars values={bars} /> : null}
@@ -71,9 +83,9 @@ const storageUsed = data?.health?.storage?.usedBytes ?? 0;
           <Row key={i}>
             <Grow>
               <div>{w.instance || `Worker ${i + 1}`}</div>
-              <div className="muted">seen {fmtDate(w.startedAt ?? null)} · {w.processed} processed · {w.active} active</div>
+              <div className="muted">{w.lastSeen ? `seen ${fmtDate(w.lastSeen)}` : "no recent heartbeat"} · {w.processed} processed · {w.active} active</div>
             </Grow>
-            <Pill tone={w.alive ? "ok" : "warn"}>{w.alive ? "Alive" : "Down"}</Pill>
+            <Pill tone={w.alive ? "ok" : "warn"}>{w.alive ? <><span className="dot" />Alive</> : "Down"}</Pill>
           </Row>
         ))}
       </Card>
@@ -96,12 +108,21 @@ const storageUsed = data?.health?.storage?.usedBytes ?? 0;
       {bars.length > 0 && (
         <Card title="Downloads — last 14 days">
           <Bars values={series.map((x) => x.value)} className="home-bars" />
-          <div className="muted">{series.map((x) => x.label).join("  ·  ")}</div>
+          <div className="charts-labels">
+            <span>{series[0]?.label}</span>
+            <span>{series[Math.floor(series.length / 2)]?.label}</span>
+            <span>{series[series.length - 1]?.label}</span>
+          </div>
         </Card>
       )}
       {failedSeries.some((x) => x.value > 0) && (
         <Card title="Failed downloads — last 14 days">
           <Bars values={failedSeries.map((x) => x.value)} warn />
+          <div className="charts-labels">
+            <span>{failedSeries[0]?.label}</span>
+            <span>{failedSeries[Math.floor(failedSeries.length / 2)]?.label}</span>
+            <span>{failedSeries[failedSeries.length - 1]?.label}</span>
+          </div>
         </Card>
       )}
     </div>
