@@ -62,8 +62,8 @@ export default function ContentView({ me, can, sub, query, reload }: {
       <Head title="Content" sub="Bot texts · buttons · emoji · quality" />
       <Seg ariaLabel="Content sections" current={section} options={[
         { id: "texts", label: "Texts" },
-        { id: "buttons", label: "Buttons and menus" },
-        { id: "emoji", label: "Emoji pack" },
+        { id: "buttons", label: "Buttons" },
+        { id: "emoji", label: "Emoji" },
         { id: "quality", label: "Quality" },
       ]} to={(id) => `#/content/${id}`} />
 
@@ -275,7 +275,7 @@ function EmojiSection() {
               <div><code>{name}</code></div>
               <div className="muted">{e.custom_emoji_id ? `ID ${e.custom_emoji_id}` : "Not configured"}</div>
             </Grow>
-            <span style={{ fontSize: 22 }} aria-label={`Fallback for ${name}`}>{e.unicode_fallback}</span>
+            <span className="emoji-bob" style={{ fontSize: 22 }} aria-label={`Fallback for ${name}`}>{e.unicode_fallback}</span>
             <Pill tone={e.custom_emoji_id ? "ok" : ""}>{e.custom_emoji_id ? "Animated" : "Fallback"}</Pill>
           </Row>
         ))}

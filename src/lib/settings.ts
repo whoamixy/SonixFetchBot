@@ -13,18 +13,18 @@ export const DEFAULTS = {
   },
   "bot.texts": {
     welcome:
-      "👋 <b>Hi {name}!</b> Welcome to <b>{brand}</b> 🎧\n\n🎵 Find and download <b>open-licensed music</b> — public-domain, Creative Commons or otherwise openly licensed.\n\n❗ <b>How It Works</b>\n• <b>Search:</b> Send a song title, artist or album — or tap Search below.\n• <b>Pick &amp; Download:</b> Choose a track, pick a quality and download it.\n\n⚡ <b>Fast</b>\n<i>Licensed downloads, delivered in seconds.</i>\n\n❓ <b>Need Help?</b> 👇\n<i>Check the buttons below or tap Help for a quick guide.</i>",
+      "👋 <b>Hi {name}!</b> Welcome to <b>{brand}</b> 🎧\n\n🎵 <b>Find, stream and download</b> open-licensed music — public-domain, Creative Commons and similar.\n\n🔎 <b>Search</b> a song, artist or album in seconds.\n🎧 <b>Choose a quality</b> that fits you — original or MP3 320/192/128 kbps.\n💎 <b>Free-friendly limits</b> — no card required. Premium unlocks higher daily quotas and priority processing.\n\n<i>Type a song, or tap Search below.</i>",
     help:
-      "🔧 <b>How to Use the Bot</b>\n\n🔎 <b>Search for Music</b>\nSend a song title, artist or album you want to download — or tap Search below.\n\n🎧 <b>Choose Quality</b>\nAfter picking a track, choose Original or MP3 320/192/128 kbps. The bot never up-scales a low-quality source.\n\n💎 <b>Premium</b>\nCheck /premium for higher daily limits, bigger files and priority processing.\n\n⚙️ <b>Other Commands</b>\n/quality — change audio quality\n/premium — Premium plans\n/settings — your plan &amp; limits\n/cancel — stop active downloads\n/help — this message\n/terms and /privacy — policies\n\nOnly tracks whose license allows downloading are offered.",
+      "🔧 <b>How to use {brand}</b>\n\n🔎 <b>Search</b> — send a song, artist or album name, or use the Search button.\n🎵 <b>Pick a track</b> — only tracks licensed for download are offered; previews are for listen-only tracks.\n🎧 <b>Choose quality</b> — Original or MP3 320/192/128 kbps. The bot never up-scales a low-quality source.\n💎 <b>Premium</b> — /premium shows plans, higher limits, bigger files and priority processing.\n⚙️ <b>Your settings</b> — /settings for plan and limits, /quality to change your default quality.\n❌ <b>/cancel</b> — stop your active downloads.\n/help — this message. /terms and /privacy — policies.\n\nOnly tracks whose license allows downloading are offered.",
     about:
-      "ℹ️ <b>{brand}</b>\n{tagline}\n\nTracks come from authorised catalogues (Creative Commons / public domain). We never bypass DRM or paywalls.",
+      "ℹ️ <b>{brand}</b>\n{tagline}\n\nWe help you discover and download openly licensed music — free, transparent and fast. Tracks come from licensed catalogues; we never bypass DRM or paywalls. 🛡️",
     privacy:
-      "<b>Privacy Policy</b>\n\nWe store your Telegram ID, public profile name, preferences, and download history to provide the service and enforce limits. We do not sell data. Contact support to request deletion.",
+      "<b>Privacy Policy</b>\n\nWe store only what the service needs — your Telegram ID, public name, plan and download history — to find tracks, enforce limits and keep the service running. We do not sell data. You can block the bot at any time; we will stop collecting beyond what you leave behind.",
     terms:
-      "<b>Terms of Service</b>\n\nYou may only download content that is openly licensed. Respect each track's license (attribution is included in the caption). Abuse may result in restriction.",
-    premiumIntro: "💎 <b>Premium Membership</b>\nUnlock higher daily limits, bigger files, original quality and priority processing.",
-    donateIntro: "❤️ <b>Support {brand}</b>\nIf you like using this bot, donations help keep the servers running. Choose an amount in Telegram Stars.",
-    supportInfo: "❓ Need help? Contact our support team.",
+      "<b>Terms of Service</b>\n\nYou may only use tracks in a license that allows downloading. Attribution is shown with every download. Respect other people's work — abuse may result in restriction.",
+    premiumIntro: "💎 <b>Premium Membership</b>\nHigher daily limits, bigger files, original quality and priority processing — for music lovers who want it all.",
+    donateIntro: "❤️ <b>Support {brand}</b>\nIf open-licensed music reaches you, you are welcome to chip in. Donations are processed in Telegram Stars — no card, nothing beyond what you tap.",
+    supportInfo: "❓ <b>Need help?</b>\nReply to this message or use the support link below — we will look into it and reply as soon as we can.",
   },
   "bot.buttons": {
     search: "🔎 Search",
@@ -50,7 +50,7 @@ export const DEFAULTS = {
     value: "2026-12-14",
   },
   "bot.notifications": { premiumExpiryReminder: true, welcomeOnStart: true },
-  "bot.donation": { enabled: true, amounts: [25, 50, 100, 250, 500] as number[], thankYou: "Thank you for supporting us!" },
+  "bot.donation": { enabled: true, amounts: [25, 50, 100, 250, 500] as number[], thankYou: "❤️ Thank you for supporting us — you keep the lights on." },
   "app.features": { allowWebGuest: true, maintenance: false, resultLimit: 15, downloadsEnabled: true, fallbackEnabled: true },
 };
 

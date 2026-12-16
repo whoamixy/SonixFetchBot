@@ -1,11 +1,11 @@
-/* Melodia Main App controller — wires the provided ZyrnSync-style design to the real backend. */
+/* Melodia Main App controller — wires the provided design to the real backend. */
 (function () {
   "use strict";
 
   var tg = window.Telegram && window.Telegram.WebApp;
   var el = function (s, r) { return (r || document).querySelector(s); };
   var els = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var ui = function () { return window.ZyrnSyncUI; };
+  var ui = function () { return window.MelodiaUI; };
 
   var token = null;
   var me = null;
@@ -279,11 +279,16 @@
   }
 
   var popularTracks = [];
+  function skeletonRows(n) {
+    var h = "";
+    for (var i = 0; i < n; i++) h += '<div class="sk"><div class="cv"></div><div class="skt"><div class="line w1"></div><div class="line w2"></div></div></div>';
+    return h;
+  }
   async function renderHome() {
     var w = el("#popularList");
     if (!w) return;
     if (!popularTracks.length && !homeLoaded) {
-      w.innerHTML = '<div style="padding:30px 24px;text-align:center;color:#9A9AA2;font-size:13px">Loading…</div>';
+      w.innerHTML = skeletonRows(3);
     }
     try {
       var home = await api("home");
@@ -475,7 +480,7 @@
     var w = el("#libraryList");
     if (!w) return;
     var info = renderLibraryMode(mode);
-    w.innerHTML = '<div style="padding:30px 24px;text-align:center;color:#9A9AA2;font-size:13px">Loading…</div>';
+    w.innerHTML = skeletonRows(4);
     try {
       var data, items;
       if (mode === "favorites") {
@@ -608,9 +613,9 @@
 
     if (cta) {
       if (mePlan && mePlan !== "free") {
-        cta.textContent = "Extend Premium";
+        cta.innerHTML = '<span class="md-emoji" aria-hidden="true">\u{1F48E}</span> Extend Premium';
       } else if (premiumPlan) {
-        cta.textContent = "Get Premium - " + premiumPlan.priceStars + " Stars / " + premiumPlan.durationDays + " days";
+        cta.innerHTML = '<span class="md-emoji" aria-hidden="true">\u{1F48E}</span> Get Premium — ' + premiumPlan.priceStars + " Stars / " + premiumPlan.durationDays + " days";
       } else {
         cta.textContent = "Pick a plan above";
       }
@@ -853,7 +858,7 @@
     if (!b) return;
     var cfg = config || {};
     var msg = "", kind = "";
-    if (cfg.maintenance) { msg = "Scheduled maintenance in progress - please try again shortly."; kind = ""; }
+    if (cfg.maintenance) { msg = "Scheduled maintenance — please try again in a moment."; kind = ""; }
     else if (cfg.announcement && cfg.announcement.enabled && String(cfg.announcement.text || "").trim()) {
       msg = String(cfg.announcement.text).trim(); kind = "announce";
     }

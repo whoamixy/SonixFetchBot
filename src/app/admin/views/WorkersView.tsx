@@ -91,7 +91,7 @@ export default function WorkersView({ me, can, reload }: { me: Me; can: (p: stri
                 <div><b>{w.instance || "Worker"}</b></div>
                 <div className="muted">{w.processed} processed · {w.active} active · seen {fmtDate(w.lastSeen)}</div>
               </Grow>
-              <Pill tone={w.alive ? "ok" : "warn"}>{w.alive ? "Alive" : "Down"}</Pill>
+              <Pill tone={w.alive ? "ok" : "warn"}>{w.alive ? <><span className="dot" />Alive</> : "Down"}</Pill>
             </Row>
           ))
         )}
