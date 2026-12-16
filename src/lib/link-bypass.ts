@@ -1,31 +1,6 @@
-/**
- * Multi-source track/link resolver, normalizer & fallback engine.
- *
- * This module is the single place that knows how user-submitted text is turned
- * into either a direct track link (jamendo / audius / archive.org) or a plain
- * search query, and how an already-known track is resolved to an authorised
- * download source. Everything downstream (bot handlers, API routes, worker)
- * goes through it instead of re-parsing links and talking to providers ad hoc.
- *
- * Guarantees:
- *  - Pure parsing/normalisation never throws.
- *  - Unsupported platforms are never refused up-front: the caller extracts song
- *    metadata via fetchLinkMetadata() (SSRF-safe redirect-walked fetch with size
- *    caps) and searches licensed sources — it must never fetch from the
- *    platform itself or download media from it.
- *  - Direct route first (the linked / stored provider). Fallback route second:
- *    other enabled adapters are searched for the same track (same dedupe key)
- *    when the direct route stalls, blocks, 403/429-s or fails.
- *  - Per-attempt timeouts + abort signals, bounded fallback depth, deduplication.
- *  - The engine never invents a source: if nothing authorised works, callers
- *    degrade honestly (listen-only, retry later, or fail with the real reason).
- */
-
 import { assertFileUrlAllowed } from "@/lib/security";
 import { enabledAdapters, getAdapter } from "@/providers/registry";
 import { NotAuthorizedError, type MusicProvider, type ProviderTrack } from "@/providers/types";
-
-/* ---------------------------------------------------------------- constants */
 
 export type LinkPlatform = "jamendo" | "audius" | "internetarchive";
 
@@ -33,40 +8,39 @@ export const MAX_QUERY_LEN = 100;
 export const MAX_LINK_LEN = 2048;
 const LINK_RE = /https?:\/\/[^\s<>"']+/i;
 
-/* ------------------------------------------------------------- normaliser */
+const NOISE_TAGS_RE =
+  /\b(official\s*(music\s*)?(video|audio|lyric(s)?)|lyric(s)?\s*video|hd|hq|4k|8k|audio\s*only|full\s*(song|track|audio)|visualizer|slowed(\s*\+\s*reverb)?|sped\s*up|nightcore)\b/gi;
 
-/** Collapse whitespace, trim, cap length. Safe to call on anything. */
 export function normalizeQuery(raw: string, maxLen = MAX_QUERY_LEN): string {
   return raw.replace(/\s+/g, " ").trim().slice(0, maxLen);
 }
 
-/** Loose identity key used to match a provider search result to a known track. */
-export function dedupeKey(title: string, artist: string): string {
-  return `${title}|${artist}`.toLowerCase().replace(/[^\p{L}\p{N}|]/gu, "");
+export function cleanMatchText(raw: string, maxLen = 80): string {
+  const cleaned = raw
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(NOISE_TAGS_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return normalizeQuery(cleaned || raw, maxLen);
 }
 
-/* ------------------------------------------------------------------ parser */
+export function dedupeKey(title: string, artist: string): string {
+  return `${cleanMatchText(title, 100)}|${cleanMatchText(artist, 100)}`
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}|]/gu, "");
+}
 
 export interface ParsedInput {
   kind: "link" | "query";
-  /** null for any external platform: we still search, never fetch from that platform's media. */
   platform?: LinkPlatform | null;
   host?: string;
   url?: string;
   externalId?: string;
+  isAlbumHint?: boolean;
   query?: string;
   reason?: string;
 }
 
-/**
- * Parse a free-form message into a structured target.
- * - HTTP(S) URL, any platform → { kind: "link", platform: LinkPlatform | null }
- * - Anything else             → { kind: "query" } (searchable text)
- *
- * "unsupported" platforms are NOT rejected by the parser; the resolver extracts
- * metadata and searches licensed sources. The parser only guarantees: it never
- * fetches, never downloads, and never throws.
- */
 export function parseInput(text: string): ParsedInput {
   const raw = text.trim();
   if (!raw) return { kind: "query", query: "" };
@@ -74,30 +48,35 @@ export function parseInput(text: string): ParsedInput {
   if (!m) return { kind: "query", query: normalizeQuery(raw) };
 
   const cleaned = m[0].replace(/[)\].,;:>]+$/, "");
-  if (cleaned.length > MAX_LINK_LEN) return { kind: "query", query: normalizeQuery(raw), reason: "link_too_long" };
+  if (cleaned.length > MAX_LINK_LEN) {
+    return { kind: "query", query: normalizeQuery(raw), reason: "link_too_long" };
+  }
 
   let u: URL;
   try {
     u = new URL(cleaned);
   } catch {
-    return { kind: "query", query: normalizeQuery(raw) }; // unparseable → search fallback
+    return { kind: "query", query: normalizeQuery(raw) };
   }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return { kind: "query", query: normalizeQuery(raw) };
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    return { kind: "query", query: normalizeQuery(raw) };
+  }
 
   const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  const isAlbumHint = /\/(album|albums|playlist|set|sets)\b/i.test(u.pathname);
 
   if (host === "jamendo.com") {
     const id = u.pathname.match(/track\/(\d{1,20})/i)?.[1] ?? u.pathname.match(/(\d{1,20})/)?.[1];
-    return { kind: "link", platform: "jamendo", url: cleaned, host, externalId: id };
+    return { kind: "link", platform: "jamendo", url: cleaned, host, externalId: id, isAlbumHint };
   }
   if (host === "audius.co" || host === "audius.fm") {
     const id =
-      u.pathname.match(/track\/([^?#/\s]{6,80})/i)?.[1] ?? u.pathname.match(/\/([A-Za-z0-9_-]{6,80})(?:\/|$)/i)?.[1];
-    return { kind: "link", platform: "audius", url: cleaned, host, externalId: id };
+      u.pathname.match(/track\/([^?#/\s]{4,100})/i)?.[1] ??
+      u.pathname.match(/\/([A-Za-z0-9_-]{4,100})(?:\/|$)/i)?.[1];
+    return { kind: "link", platform: "audius", url: cleaned, host, externalId: id, isAlbumHint };
   }
   if (host === "archive.org" || host === "web.archive.org") {
     if (host === "web.archive.org") {
-      // web.archive.org wraps a capture: /web/<timestamp>/<original-url>
       const wrapped = /^\/web\/(\d{4,14})\/?(.+)$/.exec(u.pathname);
       if (wrapped) {
         let innerId = "";
@@ -105,42 +84,51 @@ export function parseInput(text: string): ParsedInput {
           const inner = new URL(wrapped[2]);
           const innerHost = inner.hostname.toLowerCase().replace(/^www\./, "");
           if (innerHost === "archive.org") {
-            innerId = inner.pathname.startsWith("/details/") ? (inner.pathname.split("/")[2] ?? "") : (inner.pathname.split("/").filter(Boolean)[0] ?? "");
+            innerId = inner.pathname.startsWith("/details/")
+              ? (inner.pathname.split("/")[2] ?? "")
+              : (inner.pathname.split("/").filter(Boolean)[0] ?? "");
           }
         } catch {
           innerId = "";
         }
-        if (!innerId) return { kind: "link", platform: null, url: cleaned, host, reason: "not_supported_platform" };
-        let id: string | undefined;
-        try {
-          id = decodeURIComponent(innerId).slice(0, 200) || undefined;
-        } catch {
-          id = undefined;
+        if (!innerId) {
+          return { kind: "link", platform: null, url: cleaned, host, isAlbumHint, reason: "not_supported_platform" };
         }
-        return { kind: "link", platform: "internetarchive", url: cleaned, host, externalId: id };
+        try {
+          return {
+            kind: "link",
+            platform: "internetarchive",
+            url: cleaned,
+            host,
+            isAlbumHint,
+            externalId: decodeURIComponent(innerId).slice(0, 200) || undefined,
+          };
+        } catch {
+          return { kind: "link", platform: "internetarchive", url: cleaned, host, isAlbumHint };
+        }
       }
-      // web.archive.org URL that does not wrap an archive.org capture → treat as external
-      return { kind: "link", platform: null, url: cleaned, host, reason: "not_supported_platform" };
+      return { kind: "link", platform: null, url: cleaned, host, isAlbumHint, reason: "not_supported_platform" };
     }
-    const idRaw = u.pathname.startsWith("/details/") ? (u.pathname.split("/")[2] ?? "") : (u.pathname.split("/").filter(Boolean)[0] ?? "");
-    let id: string | undefined;
+    const idRaw = u.pathname.startsWith("/details/")
+      ? (u.pathname.split("/")[2] ?? "")
+      : (u.pathname.split("/").filter(Boolean)[0] ?? "");
     try {
-      id = decodeURIComponent(idRaw).slice(0, 200) || undefined;
+      return {
+        kind: "link",
+        platform: "internetarchive",
+        url: cleaned,
+        host,
+        isAlbumHint,
+        externalId: decodeURIComponent(idRaw).slice(0, 200) || undefined,
+      };
     } catch {
-      id = undefined;
+      return { kind: "link", platform: "internetarchive", url: cleaned, host, isAlbumHint };
     }
-    return { kind: "link", platform: "internetarchive", url: cleaned, host, externalId: id };
   }
 
-  // Any other platform: still a link. Metadata extraction + licensed search happens
-  // in resolveExternalLink() — we never fetch or download media from the platform.
-  return { kind: "link", platform: null, url: cleaned, host };
+  return { kind: "link", platform: null, url: cleaned, host, isAlbumHint };
 }
 
-/**
- * Resolve a known-platform link to a track via the authorised provider.
- * Never throws; returns null when the link cannot be resolved.
- */
 export async function resolveLinkToTrack(
   input: ParsedInput,
   opts: { timeoutMs?: number; signal?: AbortSignal } = {},
@@ -149,20 +137,20 @@ export async function resolveLinkToTrack(
   const adapter = getAdapter(input.platform);
   if (!adapter || !adapter.isConfigured()) return null;
   try {
-    return await adapter.getTrack(input.externalId, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 8000 });
+    return await adapter.getTrack(input.externalId, {
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs ?? 6000,
+    });
   } catch {
     return null;
   }
 }
-
-/* ----------------------------------------------------------- download chain */
 
 export interface AttemptLog {
   provider: string;
   via: "direct" | "fallback";
   ok: boolean;
   reason?: string;
-  /** true = retrying later cannot help (license/auth/no-match); false = transient */
   permanent: boolean;
   latencyMs: number;
 }
@@ -186,18 +174,15 @@ function isProtectedPermanent(e: unknown): boolean {
   return e instanceof NotAuthorizedError;
 }
 
-/**
- * Build the de-duplicated, priority-ordered candidate list for a track.
- *
- * Phase 1 (direct): resolve via the track's own provider — the linked source.
- * Phase 2 (fallback): only when the direct route failed — search other enabled
- * adapters for the same track (best dedupe-key match) and resolve those.
- *
- * Fallback resolution happens ONLY when the direct route failed; the failure
- * itself (stall, block, 403/429, network error) is logged in `attempts`.
- *
- * Never throws; cancellation is reported through `candidates.length === 0`.
- */
+function pushCandidate(list: ResolvedCandidate[], item: ResolvedCandidate): void {
+  const exists = list.some(
+    (c) =>
+      (c.remote.provider === item.remote.provider && c.remote.externalId === item.remote.externalId) ||
+      c.url === item.url,
+  );
+  if (!exists && item.url) list.push(item);
+}
+
 export async function buildDownloadCandidates(opts: {
   providerKey: string;
   externalId: string;
@@ -205,90 +190,183 @@ export async function buildDownloadCandidates(opts: {
   signal?: AbortSignal;
   timeoutMs?: number;
   maxFallbacks?: number;
-  /** Admin kill switch for the fallback phase (direct route always runs). */
   fallbackEnabled?: boolean;
 }): Promise<{ candidates: ResolvedCandidate[]; attempts: AttemptLog[] }> {
-  const timeoutMs = opts.timeoutMs ?? 10_000;
-  const maxFallbacks = opts.maxFallbacks ?? 2;
+  const timeoutMs = opts.timeoutMs ?? 8500;
+  const maxFallbacks = opts.maxFallbacks ?? 4;
   const attempts: AttemptLog[] = [];
   const candidates: ResolvedCandidate[] = [];
   const t0 = Date.now();
 
-  // ---- Phase 1: direct route
   const direct = getAdapter(opts.providerKey);
   if (direct && direct.isConfigured()) {
     try {
       const auth = await direct.resolveDownload(opts.externalId, { signal: opts.signal, timeoutMs });
-      if (opts.signal?.aborted) return { candidates, attempts: [...attempts, { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 }] };
-      candidates.push({
-        adapter: direct,
-        remote: { provider: direct.key, externalId: opts.externalId },
-        url: auth.url,
-        format: auth.format,
-        license: auth.license ?? null,
-        licenseUrl: auth.licenseUrl ?? null,
-        via: "direct",
-      });
-      attempts.push({ provider: direct.key, via: "direct", ok: true, permanent: false, latencyMs: Date.now() - t0 });
-      return { candidates, attempts }; // happy path — no fallbacks needed
+      if (opts.signal?.aborted) {
+        return {
+          candidates,
+          attempts: [
+            ...attempts,
+            { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 },
+          ],
+        };
+      }
+      if (auth?.url) {
+        pushCandidate(candidates, {
+          adapter: direct,
+          remote: { provider: direct.key, externalId: opts.externalId },
+          url: auth.url,
+          format: auth.format,
+          license: auth.license ?? null,
+          licenseUrl: auth.licenseUrl ?? null,
+          via: "direct",
+        });
+        attempts.push({ provider: direct.key, via: "direct", ok: true, permanent: false, latencyMs: Date.now() - t0 });
+        return { candidates, attempts };
+      }
     } catch (e) {
-      if (opts.signal?.aborted) return { candidates, attempts: [...attempts, { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 }] };
-      attempts.push({ provider: direct.key, via: "direct", ok: false, reason: errMsg(e), permanent: isProtectedPermanent(e), latencyMs: Date.now() - t0 });
+      if (opts.signal?.aborted) {
+        return {
+          candidates,
+          attempts: [
+            ...attempts,
+            { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 },
+          ],
+        };
+      }
+      attempts.push({
+        provider: direct.key,
+        via: "direct",
+        ok: false,
+        reason: errMsg(e),
+        permanent: isProtectedPermanent(e),
+        latencyMs: Date.now() - t0,
+      });
     }
   } else {
-    // Unknown/misconfigured source: waiting cannot change it.
-    attempts.push({ provider: opts.providerKey, via: "direct", ok: false, reason: "direct provider not available", permanent: true, latencyMs: Date.now() - t0 });
+    attempts.push({
+      provider: opts.providerKey,
+      via: "direct",
+      ok: false,
+      reason: "direct provider not available",
+      permanent: true,
+      latencyMs: Date.now() - t0,
+    });
   }
 
-  // ---- Phase 2: fallback routes (only when direct failed)
   if (opts.signal?.aborted) return { candidates, attempts };
   if (opts.fallbackEnabled === false) {
-    attempts.push({ provider: "fallback", via: "fallback", ok: false, reason: "fallbacks disabled by admin", permanent: true, latencyMs: Date.now() - t0 });
+    attempts.push({
+      provider: "fallback",
+      via: "fallback",
+      ok: false,
+      reason: "fallbacks disabled by admin",
+      permanent: true,
+      latencyMs: Date.now() - t0,
+    });
     return { candidates, attempts };
   }
+
   const meta = opts.trackMeta;
   if (!meta?.title) return { candidates, attempts };
 
   let fallbackList: { adapter: MusicProvider }[] = [];
   try {
-    fallbackList = (await enabledAdapters()).filter((d) => d.adapter.key !== opts.providerKey).slice(0, maxFallbacks);
+    fallbackList = (await enabledAdapters())
+      .filter((d) => d.adapter.key !== opts.providerKey)
+      .slice(0, maxFallbacks);
   } catch {
-    return { candidates, attempts }; // DB unavailable — no fallbacks
+    return { candidates, attempts };
   }
   if (!fallbackList.length) return { candidates, attempts };
 
-  const searchQuery = normalizeQuery([meta.title, meta.artist].filter(Boolean).join(" "), 80);
-  if (searchQuery.length < 2) return { candidates, attempts };
-  const target = dedupeKey(meta.title, meta.artist ?? "");
+  const fullQuery = cleanMatchText([meta.title, meta.artist].filter(Boolean).join(" "), 80);
+  const titleQuery = cleanMatchText(meta.title, 60);
+  const queries = Array.from(new Set([fullQuery, titleQuery].filter((q) => q.length >= 2)));
+  if (!queries.length) return { candidates, attempts };
 
-  /** One fallback adapter, with a single bounded retry on transient failure and exponential backoff. */
-  async function attemptFallback(adapter: MusicProvider): Promise<{ value: { adapter: MusicProvider; externalId: string; url: string; format?: string; license?: string | null; licenseUrl?: string | null } | null; attempts: AttemptLog[] }> {
-    const sub: AttemptLog[] = [];
-    if (opts.signal?.aborted) return { value: null, attempts: sub };
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (opts.signal?.aborted) return { value: null, attempts: sub };
+  const target = dedupeKey(meta.title, meta.artist ?? "");
+  const cleanTitle = cleanMatchText(meta.title, 100).toLowerCase();
+
+  async function resolveFromAdapter(adapter: MusicProvider, query: string): Promise<ResolvedCandidate | null> {
+    const found = await adapter.search(query, {
+      limit: 6,
+      timeoutMs: Math.min(timeoutMs, 6500),
+      signal: opts.signal,
+    });
+    if (!found.length) return null;
+
+    const exact = found.find((f) => dedupeKey(f.title, f.artist) === target);
+    const titleMatch = found.find((f) => cleanMatchText(f.title, 100).toLowerCase() === cleanTitle);
+    const ordered = [exact, titleMatch, ...found].filter((x): x is ProviderTrack => Boolean(x));
+
+    for (const match of ordered.slice(0, 3)) {
+      if (opts.signal?.aborted) return null;
       try {
-        const found = await adapter.search(searchQuery, { limit: 5, timeoutMs: Math.min(timeoutMs, 8000), signal: opts.signal });
-        const best = found.find((f) => dedupeKey(f.title, f.artist) === target) ?? found[0];
-        if (!best) {
-          sub.push({ provider: adapter.key, via: "fallback", ok: false, reason: "no match on fallback source", permanent: false, latencyMs: Date.now() - t0 });
-          return { value: null, attempts: sub };
+        const auth = await adapter.resolveDownload(match.externalId, {
+          signal: opts.signal,
+          timeoutMs: Math.min(timeoutMs, 7000),
+        });
+        if (auth?.url) {
+          return {
+            adapter,
+            remote: { provider: adapter.key, externalId: match.externalId },
+            url: auth.url,
+            format: auth.format,
+            license: auth.license ?? match.license ?? null,
+            licenseUrl: auth.licenseUrl ?? match.licenseUrl ?? null,
+            via: "fallback",
+          };
         }
-        const auth = await adapter.resolveDownload(best.externalId, { signal: opts.signal, timeoutMs });
-        sub.push({ provider: adapter.key, via: "fallback", ok: true, permanent: false, latencyMs: Date.now() - t0 });
-        return {
-          value: { adapter, externalId: best.externalId, url: auth.url, format: auth.format, license: auth.license ?? best.license ?? null, licenseUrl: auth.licenseUrl ?? best.licenseUrl ?? null },
-          attempts: sub,
-        };
-      } catch (e) {
-        const perm = isProtectedPermanent(e);
-        sub.push({ provider: adapter.key, via: "fallback", ok: false, reason: errMsg(e), permanent: perm, latencyMs: Date.now() - t0 });
-        if (perm) return { value: null, attempts: sub };
-        if (attempt === 1) return { value: null, attempts: sub };
-        await new Promise<void>((r) => setTimeout(r, 250 * 2 ** attempt + Math.random() * 100));
+      } catch {
+        // try next match
       }
     }
-    return { value: null, attempts: sub };
+    return null;
+  }
+
+  async function attemptFallback(adapter: MusicProvider): Promise<{ items: ResolvedCandidate[]; attempts: AttemptLog[] }> {
+    const sub: AttemptLog[] = [];
+    const items: ResolvedCandidate[] = [];
+    if (opts.signal?.aborted) return { items, attempts: sub };
+
+    for (const q of queries) {
+      if (opts.signal?.aborted) break;
+      let resolved: ResolvedCandidate | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (opts.signal?.aborted) break;
+        try {
+          resolved = await resolveFromAdapter(adapter, q);
+          sub.push({
+            provider: adapter.key,
+            via: "fallback",
+            ok: Boolean(resolved),
+            reason: resolved ? undefined : `no match for "${q}"`,
+            permanent: false,
+            latencyMs: Date.now() - t0,
+          });
+          break;
+        } catch (e) {
+          const perm = isProtectedPermanent(e);
+          sub.push({
+            provider: adapter.key,
+            via: "fallback",
+            ok: false,
+            reason: errMsg(e),
+            permanent: perm,
+            latencyMs: Date.now() - t0,
+          });
+          if (perm) return { items, attempts: sub };
+          if (attempt === 1) break;
+          await new Promise<void>((r) => setTimeout(r, 150 * 2 ** attempt + Math.random() * 60));
+        }
+      }
+      if (resolved) {
+        items.push(resolved);
+        break;
+      }
+    }
+    return { items, attempts: sub };
   }
 
   const settled = await Promise.allSettled(
@@ -300,48 +378,40 @@ export async function buildDownloadCandidates(opts: {
 
   for (let i = 0; i < fallbackList.length; i++) {
     const res = settled[i];
-    if (res.status === "fulfilled" && res.value) {
-      const { value, attempts: subAttempts } = res.value;
-      attempts.push(...subAttempts);
-      if (value) {
-        const already = candidates.some((c) => c.remote.provider === value.adapter.key && c.remote.externalId === value.externalId);
-        if (!already) {
-          candidates.push({
-            adapter: value.adapter,
-            remote: { provider: value.adapter.key, externalId: value.externalId },
-            url: value.url,
-            format: value.format,
-            license: value.license,
-            licenseUrl: value.licenseUrl,
-            via: "fallback",
-          });
-        }
+    if (res.status === "fulfilled") {
+      attempts.push(...res.value.attempts);
+      for (const item of res.value.items) {
+        pushCandidate(candidates, item);
       }
     } else {
-      const reason = res.status === "fulfilled" ? "no match on fallback source" : errMsg((res as PromiseRejectedResult).reason);
-      attempts.push({ provider: fallbackList[i].adapter.key, via: "fallback", ok: false, reason, permanent: false, latencyMs: Date.now() - t0 });
+      attempts.push({
+        provider: fallbackList[i].adapter.key,
+        via: "fallback",
+        ok: false,
+        reason: errMsg((res as PromiseRejectedResult).reason),
+        permanent: false,
+        latencyMs: Date.now() - t0,
+      });
     }
   }
 
   return { candidates, attempts };
 }
 
-/* ------------------------------------------------------ external link intake */
-
-/** Extraction of song metadata from an arbitrary external link (YouTube, Spotify, SoundCloud…). */
-
 export interface ExternalLinkMeta {
   title: string;
   artist?: string;
   album?: string;
+  isAlbum?: boolean;
+  /** Extracted track titles when a page lists multiple tracks (e.g. an album). */
+  trackTitles?: string[];
   source: "music-tag" | "og:title" | "title-tag";
 }
 
 const LINK_UA = "TelegramMusicPlatform/1.0 (+open-licensed music search)";
-const MAX_HTML_BYTES = 512 * 1024;
+const MAX_HTML_BYTES = 600 * 1024;
 const MAX_REDIRECTS = 5;
 
-/** Allowed content types for an HTML metadata fetch. */
 function isHtml(res: Response): boolean {
   const ct = res.headers.get("content-type") ?? "";
   return /text\/html|application\/xhtml\+xml/i.test(ct);
@@ -382,9 +452,11 @@ async function readCappedText(res: Response, maxBytes: number): Promise<string> 
   return Buffer.concat(chunks).toString("utf-8");
 }
 
-/** Follows redirects MANUALLY, re-validating every hop against the same SSRF guard. */
-async function safeFetchHtml(url: string, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Response | null> {
-  const timeoutMs = opts.timeoutMs ?? 10000;
+async function safeFetchHtml(
+  url: string,
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<Response | null> {
+  const timeoutMs = opts.timeoutMs ?? 8000;
   let current = url;
   for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
     let u: URL;
@@ -412,12 +484,11 @@ async function safeFetchHtml(url: string, opts: { timeoutMs?: number; signal?: A
     }
     return res;
   }
-  return null; // too many redirects
+  return null;
 }
 
 const TITLE_TAG_RE = /<title[^>]*>([\s\S]*?)<\/title>/i;
 
-/** Find a content attribute for one of several meta keys (attribute-order tolerant). */
 function findMeta(html: string, keys: string[]): string | null {
   const tagRe = /<meta\s+([^>]*)>/gi;
   let m: RegExpExecArray | null;
@@ -434,7 +505,25 @@ function findMeta(html: string, keys: string[]): string | null {
   return null;
 }
 
-/** Strip a clearly site-like trailing suffix, e.g. "Song Name | YouTube" → "Song Name". */
+function extractTrackTitlesFromHtml(html: string, limit = 12): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const re = /<meta\s+[^>]*property\s*=\s*["']music:song:disc["'][^>]*>|<a\s+[^>]*href\s*=\s*["'][^"']*\/track\/[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) && found.length < limit) {
+    const rawText = m[1] ? decodeEntities(m[1].replace(/<[^>]+>/g, " ")).trim() : "";
+    const cleaned = cleanMatchText(rawText, 90);
+    if (cleaned.length >= 2) {
+      const k = cleaned.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        found.push(cleaned);
+      }
+    }
+  }
+  return found;
+}
+
 function stripSiteSuffixes(raw: string): string {
   const m = /^(.{3,120}?)\s*[|\-—:]\s*([\w .+\-]{2,30})$/.exec(raw);
   if (m && !/^(live|official|feat|mic|live video|original|hd|lyrics|audio)$/i.test(m[2].trim())) {
@@ -443,10 +532,6 @@ function stripSiteSuffixes(raw: string): string {
   return raw;
 }
 
-/**
- * Fetch a page and extract song metadata (title + artist where tagged).
- * All fetch errors / timeouts / wrong content → null (never throws).
- */
 export async function fetchLinkMetadata(
   url: string,
   opts: { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal } = {},
@@ -460,7 +545,11 @@ export async function fetchLinkMetadata(
     const html = await readCappedText(res, maxBytes);
     if (!html || html.length < 100) return null;
 
+    const ogType = findMeta(html, ["og:type"])?.toLowerCase() ?? "";
+    const isAlbum = ogType.includes("album") || ogType.includes("playlist") || /\/(album|albums|playlist)\b/i.test(url);
+
     const artist = findMeta(html, ["music:artist", "music:creators", "og:music:artist"]);
+    const album = findMeta(html, ["music:album", "og:music:album"]);
     const titleRaw = findMeta(html, ["music:title", "og:title"]) ?? TITLE_TAG_RE.exec(html)?.[1];
     if (!titleRaw) return null;
 
@@ -469,36 +558,40 @@ export async function fetchLinkMetadata(
     if (clean.length < 2) return null;
 
     const artistClean = artist ? decodeEntities(artist).replace(/\s+/g, " ").trim() : undefined;
+    const albumClean = album ? decodeEntities(album).replace(/\s+/g, " ").trim() : undefined;
+    const trackTitles = isAlbum ? extractTrackTitlesFromHtml(html, 12) : undefined;
+
     return {
       title: clean.slice(0, 200),
       artist: artistClean ? artistClean.slice(0, 200) : undefined,
-      source: findMeta(html, ["music:artist", "music:creators", "music:title"]) ? "music-tag" : findMeta(html, ["og:title"]) ? "og:title" : "title-tag",
+      album: albumClean ? albumClean.slice(0, 200) : undefined,
+      isAlbum,
+      trackTitles: trackTitles?.length ? trackTitles : undefined,
+      source: findMeta(html, ["music:artist", "music:creators", "music:title"])
+        ? "music-tag"
+        : findMeta(html, ["og:title"])
+          ? "og:title"
+          : "title-tag",
     };
   } catch {
     return null;
   }
 }
 
-/**
- * Build the best search query from external metadata: title + artist (+ album if present).
- */
 export function buildLinkQuery(meta: ExternalLinkMeta): string {
   const parts = [meta.title, meta.artist, meta.album].filter(Boolean) as string[];
-  return normalizeQuery(parts.join(" "), 100);
+  return cleanMatchText(parts.join(" "), 100);
 }
 
-/* --------------------------------------------------- external link resolver */
-
 export interface ExternalLinkOutcome {
-  kind: "track" | "search" | "query";
-  /** Direct authorised-provider resolution (jamendo/audius/archive.org). */
+  kind: "track" | "album" | "search" | "query";
   track?: ProviderTrack;
-  /** Licensed-source search query (built from extracted metadata or the URL itself). */
+  albumTracks?: ProviderTrack[];
+  albumQueries?: string[];
   query?: string;
   meta?: ExternalLinkMeta | null;
   url?: string;
   host?: string;
-  /** true = metadata fetch failed; query was derived from the URL slug. */
   degraded?: boolean;
 }
 
@@ -507,7 +600,6 @@ const SLUG_DROP_TOKENS = new Set([
   "p", "e", "i", "j", "m", "audio", "clip", "live", "album", "playlist", "artist",
 ]);
 
-/** Last-resort query from a URL when metadata extraction failed. Pure + never throws. */
 function queryFromUrl(raw: string): string {
   try {
     const u = new URL(raw);
@@ -522,23 +614,12 @@ function queryFromUrl(raw: string): string {
     const query = new URLSearchParams(u.search);
     const paramTitle = query.get("title") ?? query.get("name") ?? query.get("q") ?? query.get("query");
     if (paramTitle && /[a-zA-Z]{3,}/.test(paramTitle)) tokens.push(paramTitle.trim());
-    return normalizeQuery(tokens.join(" "), 100);
+    return cleanMatchText(tokens.join(" "), 100);
   } catch {
     return "";
   }
 }
 
-/**
- * Universal external-link intake (requirement: never refuse a link).
- *
- * 1. Direct authorised-provider resolution (Jamendo/Audius/Internet Archive/Wayback).
- * 2. Metadata extraction from the page (title/artist tags, og:title, <title>),
- *    then the extracted query is searched across enabled licensed sources.
- * 3. Last-resort: URL-slug-derived query.
- *
- * Only HTTPS/HTTP is ever fetched; every hop is SSRF-guarded with size caps.
- * The platform's media is never downloaded.
- */
 export async function resolveExternalLink(
   text: string,
   opts: { signal?: AbortSignal; timeoutMs?: number } = {},
@@ -547,32 +628,39 @@ export async function resolveExternalLink(
   if (input.kind !== "link") return { kind: "query", query: normalizeQuery(text) };
   const rawUrl = input.url;
 
-  // 1) Authorised direct resolution (never blocks the fallback path).
   if (input.platform && input.externalId && getAdapter(input.platform)?.isConfigured()) {
-    const t = await resolveLinkToTrack(input, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 8000 });
+    const t = await resolveLinkToTrack(input, { signal: opts.signal, timeoutMs: opts.timeoutMs ?? 6000 });
     if (t) return { kind: "track", track: t, url: rawUrl, host: input.host };
   }
 
   if (!rawUrl) return { kind: "query", query: normalizeQuery(text) };
 
-  // 2) Metadata-driven search.
   try {
-    const meta = await fetchLinkMetadata(rawUrl, { timeoutMs: opts.timeoutMs ?? 10000, signal: opts.signal });
+    const meta = await fetchLinkMetadata(rawUrl, { timeoutMs: opts.timeoutMs ?? 8000, signal: opts.signal });
     if (meta) {
+      if (meta.isAlbum || input.isAlbumHint) {
+        const queries = (meta.trackTitles?.length ? meta.trackTitles : [meta.title])
+          .map((t) => cleanMatchText([t, meta.artist, meta.album].filter(Boolean).join(" "), 100))
+          .filter((q) => q.length >= 2)
+          .slice(0, 10);
+        if (queries.length) {
+          return { kind: "album", albumQueries: queries, query: buildLinkQuery(meta), meta, url: rawUrl, host: input.host };
+        }
+      }
       const query = buildLinkQuery(meta);
       if (query.length >= 2) return { kind: "search", query, meta, url: rawUrl, host: input.host };
-      if (meta.title.length >= 2) return { kind: "search", query: normalizeQuery(meta.title, 100), meta, url: rawUrl, host: input.host };
+      if (meta.title.length >= 2) {
+        return { kind: "search", query: cleanMatchText(meta.title, 100), meta, url: rawUrl, host: input.host };
+      }
     }
   } catch {
-    /* metadata fetch failing degrades honestly to the URL-derived query */
+    // degrade cleanly to slug/query
   }
 
-  // 3) URL-slug-derived query.
   const derived = queryFromUrl(rawUrl);
   if (derived.length >= 2) {
     return { kind: "search", query: derived, url: rawUrl, host: input.host, degraded: true };
   }
 
-  // 4) Last resort: search the raw text as-is.
   return { kind: "query", query: normalizeQuery(text), url: rawUrl, host: input.host };
 }
