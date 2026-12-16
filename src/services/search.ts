@@ -1,163 +1,160 @@
-import type { Track } from "@/db/schema";
-import { cleanMatchText } from "@/lib/link-bypass";
+import { asc, desc, ilike, or, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { tracks, type Track } from "@/db/schema";
 import { log } from "@/lib/log";
-import { scoreTrack } from "@/lib/relevance";
-import { archiveEnabled, enabledAdapters, recordProviderResult } from "@/providers/registry";
-import type { ProviderTrack } from "@/providers/types";
+import { rankByRelevance } from "@/lib/relevance";
+import { getSetting } from "@/lib/settings";
 import { recordSearch, youtubeCandidateQueries } from "@/services/trending";
-import { searchArchive, upsertProviderTrack } from "./tracks";
+import { searchAudius } from "./providers/audius";
+import { searchInternetArchive } from "./providers/internetarchive";
+import { searchJamendo } from "./providers/jamendo";
+import { upsertProviderTrack, type ProviderTrack } from "./tracks";
 
-const cache = new Map<string, { at: number; ids: number[] }>();
-const CACHE_TTL = 60_000;
-
-export function normalizeQuery(q: string): string {
-  return q.replace(/\s+/g, " ").trim().slice(0, 100);
+export interface SearchResult {
+  tracks: Track[];
+  errors: string[];
 }
 
-const dedupeKey = (t: { title: string; artist: string }) =>
-  `${cleanMatchText(t.title, 100)}|${cleanMatchText(t.artist, 100)}`.toLowerCase().replace(/[^\p{L}\p{N}|]/gu, "");
-
-export function interleave<T>(lists: T[][]): T[] {
-  const out: T[] = [];
-  const max = Math.max(0, ...lists.map((l) => l.length));
-  for (let i = 0; i < max; i++) for (const l of lists) if (i < l.length) out.push(l[i]);
-  return out;
-}
-
-export async function searchTracks(
-  rawQuery: string,
-  opts: { limit?: number; timeoutMs?: number; signal?: AbortSignal; internal?: boolean } = {},
-): Promise<{ tracks: Track[]; errors: string[] }> {
-  const query = normalizeQuery(rawQuery);
-  const providerQuery = cleanMatchText(query, 100) || query;
-  const limit = opts.limit ?? 15;
-  if (query.length < 2) return { tracks: [], errors: [] };
-
-  if (!opts.internal) recordSearch(query);
-
-  const key = `${query.toLowerCase()}|${limit}|${opts.internal ? "i" : "u"}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL) {
-    const { inArray } = await import("drizzle-orm");
-    const { db } = await import("@/db");
-    const { tracks: t } = await import("@/db/schema");
-    const rows = hit.ids.length ? await db.select().from(t).where(inArray(t.id, hit.ids)) : [];
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    return { tracks: hit.ids.map((id) => byId.get(id)).filter(Boolean) as Track[], errors: [] };
-  }
-
-  const errors: string[] = [];
-  const adapters = await enabledAdapters();
-  const timeoutMs = opts.timeoutMs ?? 8000;
-
-  const providerLists = await Promise.all(
-    adapters.map(async ({ adapter, config }): Promise<ProviderTrack[]> => {
-      const t0 = Date.now();
-      try {
-        const pLimit = Number(config.limit) > 0 ? Math.min(30, Number(config.limit)) : Math.ceil(limit / 2);
-        const pTimeout = Number(config.timeoutMs) > 0 ? Math.min(20000, Number(config.timeoutMs)) : timeoutMs;
-        const res = await adapter.search(providerQuery, { limit: pLimit, timeoutMs: pTimeout, signal: opts.signal });
-        await recordProviderResult(adapter.key, true, Date.now() - t0);
-        return res;
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        errors.push(adapter.key);
-        await recordProviderResult(adapter.key, false, Date.now() - t0, msg);
-        log("warn", "provider", `Search failed: ${adapter.key}`, { error: msg, query });
-        return [];
-      }
-    }),
-  );
-
-  const archived = (await archiveEnabled()) ? await searchArchive(providerQuery, 5) : [];
-  const seen = new Set(archived.map(dedupeKey));
-  const merged: ProviderTrack[] = [];
-  for (const p of interleave(providerLists)) {
-    const k = dedupeKey(p);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    merged.push(p);
-  }
-
-  const ranked = [
-    ...archived.map((t) => ({
-      kind: "archive" as const,
-      t,
-      score: scoreTrack(providerQuery, {
-        title: t.title,
-        artist: t.artist,
-        album: t.album,
-        downloadable: t.downloadable,
-        archived: true,
-        downloadCount: t.downloadCount,
-      }),
-    })),
-    ...merged.map((p) => ({
-      kind: "provider" as const,
-      t: p,
-      score: scoreTrack(providerQuery, {
-        title: p.title,
-        artist: p.artist,
-        album: p.album,
-        downloadable: p.downloadable,
-      }),
-    })),
-  ].sort((a, b) => b.score - a.score);
-
-  const rows: Track[] = await Promise.all(
-    ranked.slice(0, limit).map(async ({ kind, t }) => (kind === "archive" ? (t as Track) : await upsertProviderTrack(t as ProviderTrack))),
-  );
-
-  if (!opts.internal && rows.length < 3) {
-    const extra = await fetchYouTubeDerivedTracks(providerQuery, rows, opts);
-    if (extra.length) {
-      const seenIds = new Set(rows.map((r) => r.id));
-      for (const t of extra) {
-        if (seenIds.has(t.id)) continue;
-        seenIds.add(t.id);
-        rows.push(t);
-      }
+function uniqueQueries(primary: string, extra: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [primary, ...extra]) {
+    const q = raw.replace(/\s+/g, " ").trim();
+    const key = q.toLowerCase();
+    if (q.length >= 2 && !seen.has(key)) {
+      seen.add(key);
+      out.push(q);
     }
   }
-
-  cache.set(key, { at: Date.now(), ids: rows.map((r) => r.id) });
-  if (cache.size > 300) cache.delete(cache.keys().next().value as string);
-  return { tracks: rows, errors };
+  return out.slice(0, 3);
 }
 
-async function fetchYouTubeDerivedTracks(
-  query: string,
-  primary: Track[],
-  opts: { limit?: number; timeoutMs?: number; signal?: AbortSignal },
-): Promise<Track[]> {
+async function queryDbCandidates(query: string, limit: number): Promise<Track[]> {
+  const clean = query.trim().slice(0, 120);
+  if (!clean) return [];
+  const pattern = `%${clean.replace(/[%_]/g, "\\$&")}%`;
   try {
-    const deadline = AbortSignal.timeout(3500);
-    const signal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
-    const derived = await youtubeCandidateQueries(query, { max: 2, timeoutMs: 3000, signal });
-    if (!derived.length) return [];
-    const existing = new Set(primary.map((t) => t.id));
-    const settled = await Promise.allSettled(derived.map((d) => searchTracks(d, { limit: 5, internal: true, timeoutMs: 3000, signal })));
-    const out: Track[] = [];
-    const seenIds = new Set(existing);
-    const seenKeys = new Set(primary.map((t) => dedupeKey(t)));
-    for (const r of settled) {
-      if (r.status !== "fulfilled") continue;
-      for (const t of r.value.tracks) {
-        if (seenIds.has(t.id)) continue;
-        const k = dedupeKey(t);
-        if (seenKeys.has(k)) continue;
-        seenIds.add(t.id);
-        seenKeys.add(k);
-        out.push(t);
-        if (out.length >= Math.max(0, (opts.limit ?? 15) - existing.size)) return out;
-      }
-    }
-    return out;
-  } catch {
+    const rows = await db
+      .select()
+      .from(tracks)
+      .where(
+        or(
+          ilike(tracks.title, pattern),
+          ilike(tracks.artist, pattern),
+          ilike(tracks.album, pattern),
+        ),
+      )
+      .orderBy(desc(tracks.downloadCount), asc(tracks.id))
+      .limit(Math.max(10, limit * 2));
+    return rows.filter((t) => !t.hidden);
+  } catch (e) {
+    log("warn", "provider", "DB candidate lookup failed", { error: e instanceof Error ? e.message : String(e) });
     return [];
   }
 }
 
-export function clearSearchCache() {
-  cache.clear();
+async function runProviderBatch(
+  queries: string[],
+  perProviderLimit: number,
+  signal?: AbortSignal,
+): Promise<{ items: ProviderTrack[]; errors: string[] }> {
+  const errors: string[] = [];
+  const collected: ProviderTrack[] = [];
+
+  const providers: { name: string; fn: (q: string) => Promise<ProviderTrack[]> }[] = [
+    { name: "jamendo", fn: (q) => searchJamendo(q, { limit: perProviderLimit, signal }) },
+    { name: "audius", fn: (q) => searchAudius(q, { limit: perProviderLimit, signal }) },
+    { name: "internetarchive", fn: (q) => searchInternetArchive(q, { limit: perProviderLimit, signal }) },
+  ];
+
+  const tasks: Promise<void>[] = [];
+  for (const q of queries) {
+    for (const p of providers) {
+      tasks.push(
+        p
+          .fn(q)
+          .then((list) => {
+            if (Array.isArray(list) && list.length) collected.push(...list);
+          })
+          .catch((e) => {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (!errors.includes(`${p.name}: ${msg}`)) errors.push(`${p.name}: ${msg}`);
+          }),
+      );
+    }
+  }
+
+  await Promise.allSettled(tasks);
+  return { items: collected, errors };
+}
+
+export async function searchTracks(
+  rawQuery: string,
+  opts: { limit?: number; signal?: AbortSignal } = {},
+): Promise<SearchResult> {
+  const query = rawQuery.replace(/\s+/g, " ").trim().slice(0, 200);
+  const limit = Math.max(1, Math.min(50, opts.limit ?? 15));
+  if (query.length < 2) return { tracks: [], errors: [] };
+
+  recordSearch(query);
+
+  const features = await getSetting("app.features").catch(() => ({
+    allowWebGuest: true,
+    maintenance: false,
+    resultLimit: 15,
+    downloadsEnabled: true,
+    fallbackEnabled: true,
+  }));
+
+  const ytQueries =
+    features.fallbackEnabled !== false
+      ? await youtubeCandidateQueries(query, { max: 2, signal: opts.signal, timeoutMs: 3500 }).catch(() => [])
+      : [];
+
+  const queries = uniqueQueries(query, ytQueries);
+  const perProvider = Math.max(4, Math.min(15, Math.ceil((limit * 1.5) / Math.max(1, queries.length))));
+
+  const [{ items: providerItems, errors }, dbHits] = await Promise.all([
+    runProviderBatch(queries, perProvider, opts.signal),
+    queryDbCandidates(query, limit),
+  ]);
+
+  const byKey = new Map<string, Track>();
+  for (const row of dbHits) {
+    byKey.set(`${row.provider}:${row.externalId}`, row);
+  }
+
+  for (const item of providerItems) {
+    const key = `${item.provider}:${item.externalId}`;
+    if (byKey.has(key)) continue;
+    try {
+      const saved = await upsertProviderTrack(item);
+      if (saved && !saved.hidden) {
+        byKey.set(`${saved.provider}:${saved.externalId}`, saved);
+      }
+    } catch (e) {
+      log("warn", "provider", "Failed to persist provider track", {
+        provider: item.provider,
+        externalId: item.externalId,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  const candidates = [...byKey.values()];
+  const ranked = rankByRelevance(query, candidates, (t) => ({
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    downloadable: t.downloadable,
+    archived: Boolean(t.fileHash),
+    downloadCount: t.downloadCount,
+  }));
+
+  // Ensure popular/existing tracks aren't starved if needed
+  void sql;
+  return {
+    tracks: ranked.slice(0, limit),
+    errors,
+  };
 }
