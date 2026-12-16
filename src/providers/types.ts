@@ -1,14 +1,6 @@
 /**
  * Provider adapter contract. Capabilities are deliberately separate:
  * a provider that can search does NOT automatically allow downloading.
- *
- * Contract rules:
- *  - search() never throws for an empty/invalid query (returns []).
- *  - getTrack() returns null when the item does not exist (not an exception).
- *  - resolveDownload() throws NotAuthorizedError when the track must not be
- *    downloaded (license/source does not grant access), and network errors
- *    propagate as-is (callers decide: retry or degrade).
- *  - Adapters never place secrets in URLs, logs or returned metadata.
  */
 export interface ProviderCapabilities {
   search: boolean;
@@ -62,11 +54,9 @@ export interface MusicProvider {
   name: string;
   description: string;
   capabilities: ProviderCapabilities;
-  /** Credentials/config needed? Only env presence is checked, never exposed. */
   isConfigured(): boolean;
   configHint?: string;
   search(query: string, opts?: CallOpts): Promise<ProviderTrack[]>;
   getTrack(externalId: string, opts?: CallOpts): Promise<ProviderTrack | null>;
-  /** Throws NotAuthorizedError when the track must not be downloaded. */
   resolveDownload(externalId: string, opts?: CallOpts): Promise<DownloadAuthorization>;
 }
