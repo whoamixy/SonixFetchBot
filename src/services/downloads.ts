@@ -5,12 +5,10 @@ import { checkDownloadAllowed, QUALITY_CHOICES } from "@/lib/quality";
 import { getSetting } from "@/lib/settings";
 import { activeJobs, dailyLimitFor, downloadsToday, getUserPlan } from "./users";
 
-export type EnqueueResult = { ok: true; job: Download; position: number; existing: boolean } | { ok: false; code: string; message: string };
+export type EnqueueResult =
+  | { ok: true; job: Download; position: number; existing: boolean }
+  | { ok: false; code: string; message: string };
 
-/**
- * Validates availability, permissions, limits and subscription status, then queues a job.
- * Re-requesting a track that is already queued/processing returns the existing job (idempotent).
- */
 export async function enqueueDownload(input: {
   user: User;
   track: Track;
@@ -22,16 +20,19 @@ export async function enqueueDownload(input: {
   const { user, track } = input;
   const plan = await getUserPlan(user);
 
-  // Global kill switch (admin): when downloads are disabled, nothing queues.
   const features = await getSetting("app.features");
-  if (!features.downloadsEnabled) return { ok: false, code: "downloads_disabled", message: "Downloads are currently disabled. Please try again later." };
+  if (!features.downloadsEnabled) {
+    return { ok: false, code: "downloads_disabled", message: "Downloads are currently disabled. Please try again later." };
+  }
 
   const [existing] = await db
     .select()
     .from(downloads)
     .where(and(eq(downloads.userId, user.id), eq(downloads.trackId, track.id), inArray(downloads.status, ["queued", "processing"])))
     .limit(1);
-  if (existing) return { ok: true, job: existing, position: await queuePosition(existing), existing: true };
+  if (existing) {
+    return { ok: true, job: existing, position: await queuePosition(existing), existing: true };
+  }
 
   const verdict = checkDownloadAllowed({
     userStatus: user.status,
@@ -43,7 +44,10 @@ export async function enqueueDownload(input: {
   });
   if (!verdict.ok) return verdict;
 
-  const quality = QUALITY_CHOICES.includes((input.quality ?? user.quality) as never) ? (input.quality ?? user.quality) : "original";
+  const quality = QUALITY_CHOICES.includes((input.quality ?? user.quality) as never)
+    ? (input.quality ?? user.quality)
+    : "original";
+
   const [job] = await db
     .insert(downloads)
     .values({
@@ -56,6 +60,7 @@ export async function enqueueDownload(input: {
       priority: plan.priority,
     })
     .returning();
+
   return { ok: true, job, position: await queuePosition(job), existing: false };
 }
 
@@ -64,14 +69,26 @@ export async function queuePosition(job: Download): Promise<number> {
   const [r] = await db
     .select({ n: count() })
     .from(downloads)
-    .where(and(eq(downloads.status, "queued"), or(gt(downloads.priority, job.priority), and(eq(downloads.priority, job.priority), lt(downloads.id, job.id)))));
+    .where(
+      and(
+        eq(downloads.status, "queued"),
+        or(gt(downloads.priority, job.priority), and(eq(downloads.priority, job.priority), lt(downloads.id, job.id))),
+      ),
+    );
   return (r?.n ?? 0) + 1;
 }
 
-/** Cancel a queued or running job. Running jobs notice within ~1.5s and abort their network request. */
 export async function cancelDownload(jobId: number, userId?: number): Promise<Download | null> {
-  const where = and(eq(downloads.id, jobId), inArray(downloads.status, ["queued", "processing"]), userId ? eq(downloads.userId, userId) : undefined);
-  const [row] = await db.update(downloads).set({ status: "cancelled", stage: "cancelled", completedAt: new Date(), error: null }).where(where).returning();
+  const where = and(
+    eq(downloads.id, jobId),
+    inArray(downloads.status, ["queued", "processing"]),
+    userId ? eq(downloads.userId, userId) : undefined,
+  );
+  const [row] = await db
+    .update(downloads)
+    .set({ status: "cancelled", stage: "cancelled", completedAt: new Date(), error: null })
+    .where(where)
+    .returning();
   return row ?? null;
 }
 
