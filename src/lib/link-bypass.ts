@@ -1,3 +1,7 @@
+/**
+ * Multi-source track/link resolver, normalizer & fallback engine.
+ * Safe, bounded, never throws on pure parsing, and never blocks or crashes on external links.
+ */
 import { assertFileUrlAllowed } from "@/lib/security";
 import { enabledAdapters, getAdapter } from "@/providers/registry";
 import { NotAuthorizedError, type MusicProvider, type ProviderTrack } from "@/providers/types";
@@ -174,15 +178,6 @@ function isProtectedPermanent(e: unknown): boolean {
   return e instanceof NotAuthorizedError;
 }
 
-function pushCandidate(list: ResolvedCandidate[], item: ResolvedCandidate): void {
-  const exists = list.some(
-    (c) =>
-      (c.remote.provider === item.remote.provider && c.remote.externalId === item.remote.externalId) ||
-      c.url === item.url,
-  );
-  if (!exists && item.url) list.push(item);
-}
-
 export async function buildDownloadCandidates(opts: {
   providerKey: string;
   externalId: string;
@@ -192,8 +187,8 @@ export async function buildDownloadCandidates(opts: {
   maxFallbacks?: number;
   fallbackEnabled?: boolean;
 }): Promise<{ candidates: ResolvedCandidate[]; attempts: AttemptLog[] }> {
-  const timeoutMs = opts.timeoutMs ?? 8500;
-  const maxFallbacks = opts.maxFallbacks ?? 4;
+  const timeoutMs = opts.timeoutMs ?? 8000;
+  const maxFallbacks = opts.maxFallbacks ?? 3;
   const attempts: AttemptLog[] = [];
   const candidates: ResolvedCandidate[] = [];
   const t0 = Date.now();
@@ -205,14 +200,11 @@ export async function buildDownloadCandidates(opts: {
       if (opts.signal?.aborted) {
         return {
           candidates,
-          attempts: [
-            ...attempts,
-            { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 },
-          ],
+          attempts: [...attempts, { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 }],
         };
       }
       if (auth?.url) {
-        pushCandidate(candidates, {
+        candidates.push({
           adapter: direct,
           remote: { provider: direct.key, externalId: opts.externalId },
           url: auth.url,
@@ -228,10 +220,7 @@ export async function buildDownloadCandidates(opts: {
       if (opts.signal?.aborted) {
         return {
           candidates,
-          attempts: [
-            ...attempts,
-            { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 },
-          ],
+          attempts: [...attempts, { provider: direct.key, via: "direct", ok: false, reason: "aborted", permanent: false, latencyMs: Date.now() - t0 }],
         };
       }
       attempts.push({
@@ -254,19 +243,7 @@ export async function buildDownloadCandidates(opts: {
     });
   }
 
-  if (opts.signal?.aborted) return { candidates, attempts };
-  if (opts.fallbackEnabled === false) {
-    attempts.push({
-      provider: "fallback",
-      via: "fallback",
-      ok: false,
-      reason: "fallbacks disabled by admin",
-      permanent: true,
-      latencyMs: Date.now() - t0,
-    });
-    return { candidates, attempts };
-  }
-
+  if (opts.signal?.aborted || opts.fallbackEnabled === false) return { candidates, attempts };
   const meta = opts.trackMeta;
   if (!meta?.title) return { candidates, attempts };
 
@@ -280,116 +257,63 @@ export async function buildDownloadCandidates(opts: {
   }
   if (!fallbackList.length) return { candidates, attempts };
 
-  const fullQuery = cleanMatchText([meta.title, meta.artist].filter(Boolean).join(" "), 80);
-  const titleQuery = cleanMatchText(meta.title, 60);
-  const queries = Array.from(new Set([fullQuery, titleQuery].filter((q) => q.length >= 2)));
-  if (!queries.length) return { candidates, attempts };
-
+  const searchQuery = cleanMatchText([meta.title, meta.artist].filter(Boolean).join(" "), 80);
+  if (searchQuery.length < 2) return { candidates, attempts };
   const target = dedupeKey(meta.title, meta.artist ?? "");
-  const cleanTitle = cleanMatchText(meta.title, 100).toLowerCase();
-
-  async function resolveFromAdapter(adapter: MusicProvider, query: string): Promise<ResolvedCandidate | null> {
-    const found = await adapter.search(query, {
-      limit: 6,
-      timeoutMs: Math.min(timeoutMs, 6500),
-      signal: opts.signal,
-    });
-    if (!found.length) return null;
-
-    const exact = found.find((f) => dedupeKey(f.title, f.artist) === target);
-    const titleMatch = found.find((f) => cleanMatchText(f.title, 100).toLowerCase() === cleanTitle);
-    const ordered = [exact, titleMatch, ...found].filter((x): x is ProviderTrack => Boolean(x));
-
-    for (const match of ordered.slice(0, 3)) {
-      if (opts.signal?.aborted) return null;
-      try {
-        const auth = await adapter.resolveDownload(match.externalId, {
-          signal: opts.signal,
-          timeoutMs: Math.min(timeoutMs, 7000),
-        });
-        if (auth?.url) {
-          return {
-            adapter,
-            remote: { provider: adapter.key, externalId: match.externalId },
-            url: auth.url,
-            format: auth.format,
-            license: auth.license ?? match.license ?? null,
-            licenseUrl: auth.licenseUrl ?? match.licenseUrl ?? null,
-            via: "fallback",
-          };
-        }
-      } catch {
-        // try next match
-      }
-    }
-    return null;
-  }
-
-  async function attemptFallback(adapter: MusicProvider): Promise<{ items: ResolvedCandidate[]; attempts: AttemptLog[] }> {
-    const sub: AttemptLog[] = [];
-    const items: ResolvedCandidate[] = [];
-    if (opts.signal?.aborted) return { items, attempts: sub };
-
-    for (const q of queries) {
-      if (opts.signal?.aborted) break;
-      let resolved: ResolvedCandidate | null = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (opts.signal?.aborted) break;
-        try {
-          resolved = await resolveFromAdapter(adapter, q);
-          sub.push({
-            provider: adapter.key,
-            via: "fallback",
-            ok: Boolean(resolved),
-            reason: resolved ? undefined : `no match for "${q}"`,
-            permanent: false,
-            latencyMs: Date.now() - t0,
-          });
-          break;
-        } catch (e) {
-          const perm = isProtectedPermanent(e);
-          sub.push({
-            provider: adapter.key,
-            via: "fallback",
-            ok: false,
-            reason: errMsg(e),
-            permanent: perm,
-            latencyMs: Date.now() - t0,
-          });
-          if (perm) return { items, attempts: sub };
-          if (attempt === 1) break;
-          await new Promise<void>((r) => setTimeout(r, 150 * 2 ** attempt + Math.random() * 60));
-        }
-      }
-      if (resolved) {
-        items.push(resolved);
-        break;
-      }
-    }
-    return { items, attempts: sub };
-  }
 
   const settled = await Promise.allSettled(
     fallbackList.map(async ({ adapter }) => {
       if (opts.signal?.aborted) throw new Error("Aborted");
-      return attemptFallback(adapter);
+      const found = await adapter.search(searchQuery, {
+        limit: 4,
+        timeoutMs: Math.min(timeoutMs, 6000),
+        signal: opts.signal,
+      });
+      const best = found.find((f) => dedupeKey(f.title, f.artist) === target) ?? found[0];
+      if (!best) return null;
+      const auth = await adapter.resolveDownload(best.externalId, {
+        signal: opts.signal,
+        timeoutMs: Math.min(timeoutMs, 6500),
+      });
+      return {
+        adapter,
+        externalId: best.externalId,
+        url: auth.url,
+        format: auth.format,
+        license: auth.license ?? best.license ?? null,
+        licenseUrl: auth.licenseUrl ?? best.licenseUrl ?? null,
+      };
     }),
   );
 
   for (let i = 0; i < fallbackList.length; i++) {
     const res = settled[i];
-    if (res.status === "fulfilled") {
-      attempts.push(...res.value.attempts);
-      for (const item of res.value.items) {
-        pushCandidate(candidates, item);
+    if (res.status === "fulfilled" && res.value?.url) {
+      const val = res.value;
+      const exists = candidates.some(
+        (c) => c.remote.provider === val.adapter.key && c.remote.externalId === val.externalId,
+      );
+      if (!exists) {
+        candidates.push({
+          adapter: val.adapter,
+          remote: { provider: val.adapter.key, externalId: val.externalId },
+          url: val.url,
+          format: val.format,
+          license: val.license,
+          licenseUrl: val.licenseUrl,
+          via: "fallback",
+        });
       }
+      attempts.push({ provider: val.adapter.key, via: "fallback", ok: true, permanent: false, latencyMs: Date.now() - t0 });
     } else {
+      const reason = res.status === "rejected" ? errMsg(res.reason) : "no match on fallback source";
+      const perm = res.status === "rejected" && isProtectedPermanent(res.reason);
       attempts.push({
         provider: fallbackList[i].adapter.key,
         via: "fallback",
         ok: false,
-        reason: errMsg((res as PromiseRejectedResult).reason),
-        permanent: false,
+        reason,
+        permanent: perm,
         latencyMs: Date.now() - t0,
       });
     }
@@ -403,13 +327,12 @@ export interface ExternalLinkMeta {
   artist?: string;
   album?: string;
   isAlbum?: boolean;
-  /** Extracted track titles when a page lists multiple tracks (e.g. an album). */
   trackTitles?: string[];
   source: "music-tag" | "og:title" | "title-tag";
 }
 
 const LINK_UA = "TelegramMusicPlatform/1.0 (+open-licensed music search)";
-const MAX_HTML_BYTES = 600 * 1024;
+const MAX_HTML_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 5;
 
 function isHtml(res: Response): boolean {
@@ -505,13 +428,13 @@ function findMeta(html: string, keys: string[]): string | null {
   return null;
 }
 
-function extractTrackTitlesFromHtml(html: string, limit = 12): string[] {
+function extractTrackTitlesFromHtml(html: string, limit = 10): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
-  const re = /<meta\s+[^>]*property\s*=\s*["']music:song:disc["'][^>]*>|<a\s+[^>]*href\s*=\s*["'][^"']*\/track\/[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\s+[^>]*href\s*=\s*["'][^"']*\/track\/[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) && found.length < limit) {
-    const rawText = m[1] ? decodeEntities(m[1].replace(/<[^>]+>/g, " ")).trim() : "";
+    const rawText = decodeEntities(m[1].replace(/<[^>]+>/g, " ")).trim();
     const cleaned = cleanMatchText(rawText, 90);
     if (cleaned.length >= 2) {
       const k = cleaned.toLowerCase();
@@ -559,7 +482,7 @@ export async function fetchLinkMetadata(
 
     const artistClean = artist ? decodeEntities(artist).replace(/\s+/g, " ").trim() : undefined;
     const albumClean = album ? decodeEntities(album).replace(/\s+/g, " ").trim() : undefined;
-    const trackTitles = isAlbum ? extractTrackTitlesFromHtml(html, 12) : undefined;
+    const trackTitles = isAlbum ? extractTrackTitlesFromHtml(html, 10) : undefined;
 
     return {
       title: clean.slice(0, 200),
@@ -586,7 +509,6 @@ export function buildLinkQuery(meta: ExternalLinkMeta): string {
 export interface ExternalLinkOutcome {
   kind: "track" | "album" | "search" | "query";
   track?: ProviderTrack;
-  albumTracks?: ProviderTrack[];
   albumQueries?: string[];
   query?: string;
   meta?: ExternalLinkMeta | null;
@@ -642,7 +564,7 @@ export async function resolveExternalLink(
         const queries = (meta.trackTitles?.length ? meta.trackTitles : [meta.title])
           .map((t) => cleanMatchText([t, meta.artist, meta.album].filter(Boolean).join(" "), 100))
           .filter((q) => q.length >= 2)
-          .slice(0, 10);
+          .slice(0, 8);
         if (queries.length) {
           return { kind: "album", albumQueries: queries, query: buildLinkQuery(meta), meta, url: rawUrl, host: input.host };
         }
@@ -654,7 +576,7 @@ export async function resolveExternalLink(
       }
     }
   } catch {
-    // degrade cleanly to slug/query
+    // degrade cleanly
   }
 
   const derived = queryFromUrl(rawUrl);
